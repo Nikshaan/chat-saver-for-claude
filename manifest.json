@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Claude Chat Saver",
-  "version": "4.4.1",
-  "description": "Auto-saves Claude incognito chats to your computer, one file per chat. Exports to Markdown, PDF, Word, HTML, text and JSON.",
+  "name": "Chat Saver for Claude",
+  "version": "4.4.2",
+  "description": "Auto-saves your Claude chats, including incognito, to your computer. Exports to Markdown, PDF, Word, HTML, text and JSON.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/16.png",
@@ -41,7 +41,7 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Claude Chat Saver",
+    "default_title": "Chat Saver for Claude",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png"
