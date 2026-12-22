@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+
+<head>
+    <meta charset="utf-8">
+    <style>
+        body {
+            font: 14px system-ui, sans-serif;
+            width: 290px;
+            margin: 12px;
+        }
+
+        button {
+            width: 100%;
+            padding: 8px;
+            margin: 10px 0;
+            font-size: 14px;
+        }
+
+        label {
+            display: block;
+            margin: 6px 0;
+        }
+
+        .muted {
+            color: #666;
+            font-size: 12px;
+            word-break: break-word;
+        }
+    </style>
+</head>
+
+<body>
+    <b>Claude Chat Saver</b>
+    <div id="status" class="muted">Checking…</div>
+    <button id="save">Save now</button>
+    <label><input type="checkbox" id="autoSave"> Save automatically</label>
+    <label><input type="checkbox" id="incognitoOnly"> Only incognito chats (auto-save)</label>
+    <label><input type="checkbox" id="includeThinking"> Include Claude's thinking (when available)</label>
+    <div class="muted">Files go to Downloads/Claude chats/</div>
+    <script src="popup.js"></script>
+</body>
+
+</html>
