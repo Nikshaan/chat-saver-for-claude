@@ -8,7 +8,7 @@ async function show(s) {
   $("lamp").dataset.s = s.state;
   $("head").textContent = heads[s.state];
   $("sub").textContent = s.state === "error" ? s.error : s.state === "missing" ? "Save again to bring it back."
-    : [s.incognito ? "Incognito chat" : "Regular chat", s.count ? `${s.count} messages` : "", s.name ? `${s.where}/${s.name}` : ""].filter(Boolean).join(" · ");
+    : [s.incognito ? "Incognito chat" : "Regular chat", s.count ? `${s.count} messages` : "", s.tokens > 200 ? `about ${s.tokens < 1000 ? s.tokens : Math.round(s.tokens / 1000) + "k"} tokens` : "", s.name ? `${s.where}/${s.name}` : ""].filter(Boolean).join(" · ");
   if (s.note) say(s.note);
   $("pause").hidden = !(s.auto || s.paused);
   $("pause").textContent = s.paused ? "Resume auto-save for this chat" : "Pause for this chat";
@@ -47,6 +47,8 @@ for (const [fmt, label] of Object.entries(S.FORMATS)) {
   };
   $("formats").appendChild(b);
 }
+$("prompts").onclick = async () => { try { await ask({ type: "prompts" }); window.close(); } catch (e) { say(e.message); } };
+$("fork").onclick = async () => { try { const r = await ask({ type: "fork" }); if (!r.ok) say(r.error); } catch (e) { say(e.message); } };
 $("copy").onclick = async () => {
   try {
     const r = await ask({ type: "markdown" });

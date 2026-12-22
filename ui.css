@@ -15,6 +15,11 @@ input[type=checkbox].sw{appearance:none;flex:none;width:40px;height:24px;margin:
 .sw:checked{background:var(--ok)}.sw:checked::after{left:19px}
 a{color:inherit}.soft{color:var(--soft)}.small{font-size:13px}
 [hidden]{display:none!important}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.star{background:none;border:0;font-size:20px;line-height:1;cursor:pointer;color:var(--soft)}.star[aria-pressed=true]{color:var(--warn)}
+textarea{font:inherit;color:inherit;width:100%;min-height:130px;background:var(--field);border:1px solid var(--line);border-radius:7px;padding:9px;resize:vertical}
+.stack>*{display:block;width:100%;margin-bottom:8px}
 .popup{width:330px;padding:16px}
 .top,.line{display:flex;align-items:center;gap:10px}
 .top{margin-bottom:14px}.top b{flex:1;font-size:15px}.line>:first-child{flex:1}

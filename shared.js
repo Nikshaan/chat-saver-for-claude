@@ -160,6 +160,8 @@ globalThis.CCS = (() => {
   const metaLine = doc => `Saved from Claude${doc.incognito ? " (incognito chat)" : ""} · started ${when(doc.startedAt)} · saved ${when(doc.savedAt)} · ${doc.messages.length} messages`;
   const whoLine = (t, s, sep) => { const d = s.timestamps && t.time ? asDate(t.time) : null; return (WHO[t.role] || t.role) + (d ? sep + hm(d) : ""); };
 
+  const tokens = msgs => Math.round(msgs.reduce((n, m) => n + m.md.length, 0) / 2.7);  // rough, English text
+
   // ---------- formats
   const DOC_CSS = `body{font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a;background:#fff}
 h1{font-size:1.45rem;margin:0 0 .25rem}.meta{color:#666;font-size:.85rem;margin:0 0 2rem}
@@ -197,7 +199,7 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
   const toHTML = (doc, s) => `<!doctype html>\n<html><head><meta charset="utf-8"><title>${esc(doc.title)}</title><style>${DOC_CSS}</style></head><body>${renderBody(doc, s)}</body></html>\n`;
   function toMarkdown(doc, s) {
     let out = "";
-    if (s.frontMatter) out += `---\ntitle: ${JSON.stringify(doc.title)}\ndate: ${doc.startedAt}\nsaved: ${doc.savedAt}\nincognito: ${!!doc.incognito}\nmessages: ${doc.messages.length}\ntags: [claude]\n---\n\n`;
+    if (s.frontMatter) out += `---\ntitle: ${JSON.stringify(doc.title)}\ndate: ${doc.startedAt}\nsaved: ${doc.savedAt}\nincognito: ${!!doc.incognito}\nmessages: ${doc.messages.length}\ntags: [${["claude", ...(doc.tags || [])].map(t => JSON.stringify(t)).join(", ")}]\n---\n\n`;
     out += `# ${doc.title}\n\n_${metaLine(doc)}_\n`;
     for (const t of turns(doc)) out += `\n## ${whoLine(t, s, " · ")}\n\n${t.parts.join("\n\n")}\n`;
     return out;
@@ -219,12 +221,12 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
   async function tab(id, msg) {
     try { return await chrome.tabs.sendMessage(id, msg); }
     catch {
-      await chrome.scripting.executeScript({ target: { tabId: id }, files: ["shared.js", "content.js"] });
+      await chrome.scripting.executeScript({ target: { tabId: id }, files: ["shared.js", "content.js", "prompts.js"] });
       await new Promise(r => setTimeout(r, 500));
       return chrome.tabs.sendMessage(id, msg);
     }
   }
 
-  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, related, sameChat, merge, hash,
-    parseBlocks, inline, isLink, turns, metaLine, whoLine, DOC_CSS, renderBody, toMarkdown, render, tab };
+  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, related, sameChat, merge, hash, tokens,
+    parseBlocks, inline, isLink, turns, metaLine, whoLine, DOC_CSS, blocksHtml, renderBody, toMarkdown, render, tab };
 })();

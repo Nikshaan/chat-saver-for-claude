@@ -4,7 +4,7 @@
   const rt = chrome.runtime, S = globalThis.CCS;
   const alive = () => { try { return !!rt.id; } catch { return false; } };
   if (window.__ccs3 && window.__ccs3.alive()) return;
-  window.__ccs3 = { alive };
+  window.__ccs3 = { alive, toast: (t, ms) => toast(t, ms) };
   const send = msg => chrome.runtime.sendMessage(msg);
 
   const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -382,14 +382,42 @@
     toast(r && r.ok ? `Selection saved to ${r.where}` : `Couldn't save: ${(r && r.error) || "unknown error"}`);
     return r;
   }
+  // ---------- right-click on a message
+  let aimed = null;
+  document.addEventListener("contextmenu", e => { aimed = e.target.closest ? e.target.closest(MSG) : null; }, true);
+  async function bookmark() {
+    if (!aimed) return toast("Right-click a message to bookmark it.");
+    const m = toMessage(aimed);
+    poll();
+    if (!cur.chatId) { const s = await save(cur, { manual: true }); if (!s.ok) return toast(s.error); }
+    const r = await send({ type: "mark", chatId: cur.chatId, key: S.keyOf(m), text: S.plainTitle(m.md), who: m.role });
+    toast(!r || !r.ok ? "Couldn't bookmark this message." : r.added ? "Bookmarked" : "Bookmark removed");
+  }
+  async function fork(here) {
+    poll();
+    if (here && !aimed) { toast("Right-click the message you want to continue from."); return { ok: false }; }
+    const key = here ? S.keyOf(toMessage(aimed)) : "", doc = await fullDoc(cur);
+    if (!doc) return { ok: false, error: "No messages on this page yet." };
+    let list = doc.messages;
+    if (here) {
+      let at = -1;
+      list.forEach((m, i) => { if (S.like(S.keyOf(m), key)) at = i; });
+      if (at < 0) { toast("Couldn't find that message in the chat."); return { ok: false }; }
+      list = list.slice(0, at + 1);
+    }
+    const text = "Here is an earlier chat for context. Continue from where it ends.\n\n" +
+      list.map(m => `## ${m.role === "user" ? "Me" : "Claude"}\n\n${m.md}`).join("\n\n");
+    return send({ type: "fork", text, incognito: cur.incognito });
+  }
   const status = () => ({ state: cur.acc.length ? cur.state : "none", incognito: cur.incognito, count: cur.count, lastSaved: cur.lastSaved, where: cur.where, name: cur.name,
-    note: cur.note, error: cur.error, paused: cur.paused, auto: autoOn(cur), chatId: cur.chatId, format: cur.format });
+    note: cur.note, error: cur.error, paused: cur.paused, auto: autoOn(cur), chatId: cur.chatId, format: cur.format, tokens: S.tokens(cur.acc) });
   const actions = {
     status: async () => { poll(); await checkFile(); return status(); },
     saveAs: async m => ({ ...(await manualSave(m.format)), status: status() }),
     pause: async () => { cur.paused = !cur.paused; updateUi(); return status(); },
     markdown: async () => { poll(); const d = await fullDoc(cur); return d ? { ok: true, text: S.toMarkdown({ ...d, savedAt: new Date().toISOString() }, { ...settings, frontMatter: false }) } : { ok: false, error: "No messages on this page yet." }; },
-    saveSelection, usage: async () => ({ ok: true, items: await usage() }),
+    saveSelection, bookmark: async () => { await bookmark(); return { ok: true }; }, fork: m => fork(m.here),
+    usage: async () => ({ ok: true, items: await usage() }),
     listChats: async m => ({ ok: true, items: await listChats(m.offset) }),
     getChat: async m => ({ ok: true, doc: await fetchChat(m.id) })
   };

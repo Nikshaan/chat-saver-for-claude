@@ -5,13 +5,17 @@ const getSettings = () => chrome.storage.local.get(S.DEFAULTS);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 chrome.runtime.onInstalled.addListener(async () => {
-  chrome.contextMenus.removeAll(() => chrome.contextMenus.create({ id: "sel", title: "Save selection", contexts: ["selection"], documentUrlPatterns: ["https://claude.ai/*"] }));
+  chrome.contextMenus.removeAll(() => {
+    const page = ["page", "selection", "link", "image"];
+    for (const [id, title, contexts] of [["saveSelection", "Save selection", ["selection"]], ["bookmark", "Bookmark this message", page], ["fork", "Continue from here in a new chat", page]])
+      chrome.contextMenus.create({ id, title, contexts, documentUrlPatterns: ["https://claude.ai/*"] });
+  });
   for (const t of await chrome.tabs.query({ url: "https://claude.ai/*" })) S.tab(t.id, { type: "status" }).catch(() => {});  // attach to open chats
 });
-chrome.contextMenus.onClicked.addListener((info, tab) => { if (info.menuItemId === "sel" && tab) S.tab(tab.id, { type: "saveSelection" }).catch(() => {}); });
-chrome.commands.onCommand.addListener(async () => {
+chrome.contextMenus.onClicked.addListener((info, tab) => { if (tab) S.tab(tab.id, { type: info.menuItemId, here: true }).catch(() => {}); });
+chrome.commands.onCommand.addListener(async cmd => {
   const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (t && /^https:\/\/claude\.ai\//.test(t.url || "")) S.tab(t.id, { type: "saveAs" }).catch(() => {});
+  if (t && /^https:\/\/claude\.ai\//.test(t.url || "")) S.tab(t.id, { type: cmd === "prompts" ? "prompts" : "saveAs" }).catch(() => {});
 });
 
 // ---------- messages
@@ -20,6 +24,32 @@ const inLine = fn => { const p = queue.then(fn); queue = p.catch(() => {}); retu
 const handlers = {
   save: m => inLine(() => saveChat(m)),
   exists: async m => { const meta = await DB.meta(m.chatId); return { state: meta ? await fileState(meta, m.format) : "none" }; },
+  mark: m => inLine(async () => {
+    const meta = await DB.meta(m.chatId);
+    if (!meta) return { ok: false, error: "This chat isn't saved yet." };
+    const marks = meta.marks || [], had = marks.some(x => x.key === m.key);
+    meta.marks = had ? marks.filter(x => x.key !== m.key) : [...marks, { key: m.key, text: m.text, who: m.who, at: new Date().toISOString() }];
+    await DB.putMeta(meta);
+    return { ok: true, added: !had };
+  }),
+  edit: m => inLine(async () => {
+    const meta = await DB.meta(m.id);
+    if (!meta) return { ok: false };
+    await DB.putMeta({ ...meta, ...m.patch });
+    return { ok: true };
+  }),
+  fork: async m => {
+    const t = await chrome.tabs.create({ url: `https://claude.ai/new${m.incognito ? "?incognito" : ""}` });
+    await chrome.storage.session.set({ fork: { text: m.text, tabId: t.id } });
+    return { ok: true };
+  },
+  takeFork: async (_m, sender) => {
+    const { fork } = await chrome.storage.session.get("fork");
+    if (!fork || !sender.tab || fork.tabId !== sender.tab.id) return {};
+    await chrome.storage.session.remove("fork");
+    return { text: fork.text };
+  },
+  openPrompts: async () => { await chrome.tabs.create({ url: "library.html#prompts" }); return { ok: true }; },
   badge: (m, sender) => { if (sender.tab) setBadge(sender.tab.id, m.state, m.count); return {}; }
 };
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -71,7 +101,7 @@ async function saveChat({ doc, chatId, format, manual, fresh }) {
   if (meta && !manual && old && old.sig === sig && old.place === place) return { ...result(meta), name: old.name, where: old.where };
 
   const title = doc.title || (meta && meta.title) || "Claude chat";
-  const out = { title, incognito: !!doc.incognito, startedAt: (meta && meta.started) || doc.startedAt, savedAt: now, messages };
+  const out = { title, incognito: !!doc.incognito, startedAt: (meta && meta.started) || doc.startedAt, savedAt: now, messages, tags: (meta && meta.tags) || [] };
   meta = { files: {}, ...(meta || { id: crypto.randomUUID(), base: await newBase({ ...doc, title }, s, fmt), started: doc.startedAt }),
     convId: doc.convId || (meta && meta.convId) || null, title, incognito: !!doc.incognito, updated: now,
     remoteUpdated: doc.remoteUpdated || (meta && meta.remoteUpdated) || null, keys: messages.map(S.keyOf), count: messages.length };
