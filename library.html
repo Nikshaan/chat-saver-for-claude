@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>All chats</title><link rel="icon" href="icons/32.png"><link rel="stylesheet" href="ui.css"></head>
+<body><main class="page">
+  <h1>All chats</h1>
+  <div class="tabs"><button class="key" id="tabSaved" aria-pressed="true">Saved here</button><button class="key" id="tabClaude" aria-pressed="false">On Claude</button></div>
+  <div class="bar"><input type="search" id="q" placeholder="Search" aria-label="Search"><button class="key" id="all">Select all</button></div>
+  <div class="bar"><select id="fmt" aria-label="Format"></select><button class="key main" id="export">Export selected</button><button class="key" id="remove">Remove from list</button></div>
+  <p id="msg" class="small soft" role="status"></p>
+  <div id="list"></div>
+</main><script src="shared.js"></script><script src="db.js"></script><script src="library.js"></script></body></html>

@@ -1,23 +1,19 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head>
 <body class="popup">
-  <div class="title">Claude Chat Saver</div>
-  <div class="status">
-    <span id="dot" class="sdot" data-s="none"></span>
-    <div><div id="line1">Checking…</div><div id="line2" class="muted"></div></div>
+  <div class="top"><img src="icons/32.png" width="22" height="22" alt=""><b>Claude Chat Saver</b><a href="#" id="settings" class="small">Settings</a></div>
+  <div class="state"><span id="lamp" class="lamp"></span><div><div id="head" class="big">Checking…</div><div id="sub" class="small soft"></div></div></div>
+  <div class="part">
+    <label class="line"><span><b id="autoName">Auto-save</b><br><span id="autoInfo" class="small soft"></span></span><input type="checkbox" class="sw" id="autoSave"></label>
+    <button id="pause" class="key wide" style="margin-top:10px" hidden></button>
   </div>
-  <button id="save" class="primary">Save now</button>
-  <div class="row">
-    <select id="format">
-      <option value="md">Markdown</option><option value="html">HTML</option><option value="pdf">PDF</option>
-      <option value="docx">Word (.docx)</option><option value="txt">Plain text</option><option value="json">JSON</option>
-    </select>
-    <button id="export">Export</button>
+  <div class="part" id="saveBox">
+    <b>Save this chat as</b>
+    <div class="grid" id="formats"></div>
+    <button id="copy" class="key wide">Copy as Markdown</button>
+    <p id="msg" class="msg small" role="status" hidden></p>
   </div>
-  <div class="links">
-    <a href="#" id="openFile">Open file</a><a href="#" id="showFolder">Show folder</a>
-    <a href="#" id="settings">Settings</a><a href="#" id="diag">Copy diagnostics</a>
-  </div>
-  <p id="note" class="note" hidden></p>
-  <script src="shared.js"></script><script src="folder.js"></script><script src="popup.js"></script>
+  <div class="part" id="usage" hidden></div>
+  <div class="foot small"><a href="#" id="library">All chats</a><a href="#" id="open" hidden>Open file</a><a href="#" id="show" hidden>Show in folder</a></div>
+  <script src="shared.js"></script><script src="db.js"></script><script src="popup.js"></script>
 </body></html>

@@ -1,30 +1,30 @@
-// Claude Chat Saver 2.1: one file per chat, updated in place. Works on incognito and regular chats.
+// Runs on claude.ai: reads the chat, decides when to auto-save, shows the dot.
 (() => {
   "use strict";
-  if (window.__claudeChatSaver) return;
-  window.__claudeChatSaver = true;
-  const S = globalThis.CCS;
+  const rt = chrome.runtime, S = globalThis.CCS;
+  const alive = () => { try { return !!rt.id; } catch { return false; } };
+  if (window.__ccs3 && window.__ccs3.alive()) return;
+  window.__ccs3 = { alive };
+  const send = msg => chrome.runtime.sendMessage(msg);
 
   const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-  const RE_ORG = new RegExp(`/api/organizations/(${UUID})`, "i");
-  const RE_CONV = new RegExp(`/chat_conversations/(${UUID})/`, "i");
-  const RE_ID = new RegExp(UUID, "i");
+  const RE_ORG = new RegExp(`/api/organizations/(${UUID})`, "i"), RE_CONV = new RegExp(`/chat_conversations/(${UUID})/`, "i"), RE_ID = new RegExp(UUID, "i");
   const MSG = '[data-testid="user-message"], [data-testid="assistant-message"]';
-  const SKIP_IDS = new Set(["message-actions", "user-message-actions", "action-bar-copy", "action-bar-read-aloud",
-    "action-bar-retry", "user-message-edit", "user-message-retry", "code-block-copy", "TurnStatus",
-    "failed-send-status-region", "activity-panel", "kind-row-pile-item"]);
+  const SKIP_IDS = new Set(["message-actions", "user-message-actions", "action-bar-copy", "action-bar-read-aloud", "action-bar-retry", "user-message-edit",
+    "user-message-retry", "code-block-copy", "TurnStatus", "failed-send-status-region", "activity-panel", "kind-row-pile-item"]);
   const SKIP_TAGS = new Set(["BUTTON", "SVG", "STYLE", "SCRIPT", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT"]);
   const TICKS3 = "`".repeat(3);
 
   let settings = { ...S.DEFAULTS };
-  chrome.storage.local.get(S.DEFAULTS).then(v => { settings = { ...settings, ...v }; updateUi(); });
+  chrome.storage.local.get(S.DEFAULTS).then(v => { settings = { ...settings, ...v }; placeDot(); updateUi(); });
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== "local") return;
     for (const k in ch) if (k in S.DEFAULTS) settings[k] = ch[k].newValue ?? S.DEFAULTS[k];
+    if (ch.dotPos) placeDot();
     updateUi();
   });
 
-  // ---------- one session per chat, so two chats can never mix
+  // ---------- one session per chat
   const isIncognitoPage = () => !!document.querySelector('[data-testid="incognito-frame"]') || /[?&]incognito/.test(location.search);
   function pageKey() {
     if (isIncognitoPage()) return "incognito";
@@ -32,18 +32,12 @@
     const m = location.pathname.match(RE_ID);
     return m ? m[0].toLowerCase() : null;
   }
-  function newSession(key, staleSig = "") {
-    return { key, conv: key && key !== "incognito" ? key : null, tempId: "temp-" + crypto.randomUUID(), incognito: key === "incognito",
-      acc: [], lastSig: "", staleSig, since: Date.now(), settleAt: staleSig ? Date.now() + 2000 : 0,
-      lastBody: "", lastSaved: null, lastSaveAt: 0, lastChange: 0, startedAt: null, base: null, docTitle: "",
-      note: "", error: "", method: "", count: 0, emptyPolls: 0, saveState: "none", where: "", saving: false, again: false };
-  }
-  let state = newSession(null);
-  let org = null;
+  const newSession = (key, staleSig = "") => ({ key, conv: key && key !== "incognito" ? key : null, chatId: null, incognito: key === "incognito", acc: [],
+    lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, startedAt: null,
+    noApi: false, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", error: "", count: 0, paused: false, saving: null, again: false });
+  let cur = newSession(null), org = null;
   const seenIds = [], usedIds = new Set();
-
-  // Incognito addresses have no conversation ID; Claude's background requests do.
-  try {
+  try {  // incognito addresses have no chat ID, but Claude's own requests do
     new PerformanceObserver(list => {
       for (const e of list.getEntries()) {
         const o = RE_ORG.exec(e.name), m = RE_CONV.exec(e.name);
@@ -51,9 +45,9 @@
         if (m) seenIds.push(m[1].toLowerCase());
       }
     }).observe({ type: "resource", buffered: true });
-  } catch (e) { /* the page method still works */ }
+  } catch { /* reading the page still works */ }
 
-  // ---------- page HTML -> Markdown
+  // ---------- page -> Markdown
   function md(node) { let out = ""; for (const c of node.childNodes) out += nodeMd(c); return out; }
   function labelText(el, pre) {
     let t = "";
@@ -68,8 +62,7 @@
   function codeBlock(pre, label) {
     const code = pre.querySelector("code") || pre;
     const lang = ((code.className || "").match(/language-([\w+#.-]+)/) || [])[1] || label || "";
-    const text = code.textContent.replace(/\n$/, "");
-    const fence = text.includes(TICKS3) ? "`".repeat(4) : TICKS3;
+    const text = code.textContent.replace(/\n$/, ""), fence = text.includes(TICKS3) ? "`".repeat(4) : TICKS3;
     return `\n\n${fence}${lang}\n${text}\n${fence}\n\n`;
   }
   function nodeMd(n) {
@@ -82,14 +75,14 @@
       const name = (el.getAttribute("title") || el.getAttribute("aria-label") || (img && img.alt) || el.textContent || "").replace(/\s+/g, " ").trim();
       return name ? `\n\n_Attached: ${name}_\n\n` : "";
     }
-    const inner = () => md(el).trim();
+    const inner = () => md(el).trim(), wrap = c => { const t = inner(); return t ? c + t + c : ""; };
     switch (tag) {
       case "P": return `\n\n${inner()}\n\n`;
       case "BR": return "\n";
       case "H1": case "H2": case "H3": case "H4": case "H5": case "H6": return `\n\n${"#".repeat(Number(tag[1]))} ${inner()}\n\n`;
-      case "STRONG": case "B": { const t = inner(); return t ? `**${t}**` : ""; }
-      case "EM": case "I": { const t = inner(); return t ? `*${t}*` : ""; }
-      case "DEL": case "S": { const t = inner(); return t ? `~~${t}~~` : ""; }
+      case "STRONG": case "B": return wrap("**");
+      case "EM": case "I": return wrap("*");
+      case "DEL": case "S": return wrap("~~");
       case "CODE": { const t = el.textContent; return t.includes("`") ? "`` " + t + " ``" : "`" + t + "`"; }
       case "PRE": return codeBlock(el, "");
       case "A": { const t = inner(), href = el.getAttribute("href") || ""; return t && href && !href.startsWith("javascript:") ? `[${t}](${href})` : t; }
@@ -98,7 +91,7 @@
       case "BLOCKQUOTE": return "\n\n" + inner().split("\n").map(l => "> " + l).join("\n") + "\n\n";
       case "UL": case "OL": return "\n\n" + listMd(el) + "\n\n";
       case "TABLE": return "\n\n" + tableMd(el) + "\n\n";
-      default: {  // a code block with a language label above it: use the label, drop the stray line
+      default: {
         const pres = el.getElementsByTagName("pre");
         if (pres.length === 1 && !el.querySelector("p,ul,ol,h1,h2,h3,h4,h5,h6,table,blockquote")) {
           const label = labelText(el, pres[0]);
@@ -109,101 +102,145 @@
     }
   }
   function listMd(list) {
-    const ordered = list.tagName.toUpperCase() === "OL";
     let n = Number(list.getAttribute("start") || 1);
+    const ordered = list.tagName.toUpperCase() === "OL";
     return [...list.children].filter(li => li.tagName.toUpperCase() === "LI").map(li =>
       (ordered ? `${n++}.` : "-") + " " + clean(md(li)).split("\n").map((l, k) => (k ? "   " + l : l)).join("\n")).join("\n");
   }
   function tableMd(table) {
     const rows = [...table.querySelectorAll("tr")].map(tr => [...tr.children].map(td => md(td).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|")));
     if (!rows.length) return "";
-    const w = Math.max(...rows.map(r => r.length));
-    const line = r => "| " + Array.from({ length: w }, (_, i) => r[i] || "").join(" | ") + " |";
+    const w = Math.max(...rows.map(r => r.length)), line = r => "| " + Array.from({ length: w }, (_, i) => r[i] || "").join(" | ") + " |";
     return [line(rows[0]), "|" + " --- |".repeat(w), ...rows.slice(1).map(line)].join("\n");
   }
   const clean = s => s.replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+\n/g, "\n\n").replace(/\n{3,}/g, "\n\n").trim();
-  const topLevel = list => [...list].filter(n => !n.parentElement || !n.parentElement.closest(MSG));
   const toMessage = n => ({ role: n.getAttribute("data-testid") === "user-message" ? "user" : "assistant", md: clean(md(n)) });
 
-  // Keep every message shown, in case long chats only keep the visible part on the page.
-  const head = s => s.slice(0, 80);
-  const same = (a, b) => a.role === b.role && (a.md.startsWith(b.md) || b.md.startsWith(a.md) || (a.md.length >= 80 && head(a.md) === head(b.md)));
-  function merge(acc, vis) {
-    if (!acc.length) return vis.slice();
-    if (!vis.length) return acc;
-    for (let i = acc.length - 1; i >= 0; i--) if (same(acc[i], vis[0])) return acc.slice(0, i).concat(vis, acc.slice(i + vis.length));
-    const j = vis.findIndex(m => same(m, acc[0]));
-    if (j > 0) return vis.slice(0, j).concat(merge(acc, vis.slice(j)));
-    return acc.concat(vis);
+  // ---------- Claude's own data (complete chat)
+  async function getJson(path) {
+    const r = await fetch(path, { credentials: "include" });
+    if (!r.ok) throw new Error(`Claude answered ${r.status}`);
+    return r.json();
+  }
+  async function orgPath() {
+    let o = (document.cookie.match(/(?:^|;\s*)lastActiveOrg=([^;]+)/) || [])[1] || org;
+    if (!o) { const l = await getJson("/api/organizations"); o = (l.find(x => (x.capabilities || []).includes("chat")) || l[0] || {}).uuid; }
+    if (!o) throw new Error("couldn't find your Claude account");
+    return `/api/organizations/${o}`;
+  }
+  async function fetchChat(id) {
+    const data = await getJson(`${await orgPath()}/chat_conversations/${id}?tree=True&rendering_mode=messages&render_all_tools=true`);
+    const all = data.chat_messages || [], byId = new Map(all.map(m => [m.uuid, m]));
+    let path = [], m = byId.get(data.current_leaf_message_uuid), guard = 0;
+    while (m && guard++ < 10000) { path.unshift(m); m = byId.get(m.parent_message_uuid); }
+    if (!path.length) path = all;
+    const messages = path.map(x => ({ role: x.sender === "human" ? "user" : "assistant", md: apiText(x), time: x.created_at })).filter(x => x.md);
+    return { convId: id, title: data.name || "", startedAt: data.created_at || new Date().toISOString(), remoteUpdated: data.updated_at, source: "claude", messages };
+  }
+  function apiText(m) {
+    const parts = [];
+    for (const c of m.content || []) {
+      if (c.type === "text" && c.text) parts.push(c.text);
+      else if (c.type === "thinking" && settings.includeThinking && c.thinking) parts.push("> **Thinking**\n" + c.thinking.split("\n").map(l => "> " + l).join("\n"));
+    }
+    if (!parts.length && m.text) parts.push(m.text);
+    const names = new Set([...(m.attachments || []), ...(m.files || []), ...(m.files_v2 || [])].map(f => f && (f.file_name || f.name)).filter(Boolean));
+    for (const n of names) parts.push(`_Attached: ${n}_`);
+    return parts.join("\n\n").trim();
+  }
+  async function listChats(offset) {
+    const base = await orgPath(), rows = j => (Array.isArray(j) ? j : Object.values(j || {}).find(Array.isArray) || []);
+    let list;
+    try { list = rows(await getJson(`${base}/chat_conversations_v2?limit=50&offset=${offset}&consistency=strong`)); }
+    catch { list = rows(await getJson(`${base}/chat_conversations?limit=50&offset=${offset}`)); }
+    return list.map(c => ({ id: c.uuid, title: c.name || "Untitled", updated: c.updated_at || "" })).filter(c => c.id);
+  }
+  async function usage() {
+    const j = await getJson(`${await orgPath()}/usage`), out = [];
+    for (const [key, label] of [["five_hour", "Session"], ["seven_day", "Week"]])
+      if (j[key] && typeof j[key].utilization === "number") out.push({ label, pct: Math.round(j[key].utilization), resets: j[key].resets_at });
+    return out;
   }
 
-  // ---------- on-page dot and toast
-  let host = null, dot = null, toastEl = null, toastTimer = 0;
-  function ensureUi() {
-    if (host || !document.body) return;
-    host = document.createElement("div");
-    host.style.cssText = "position:fixed;right:14px;bottom:14px;z-index:2147483647;";
-    const root = host.attachShadow({ mode: "closed" });
-    root.innerHTML = `<style>
-      .dot{width:9px;height:9px;border-radius:50%;background:#9a9a9a;cursor:pointer;border:2px solid rgba(255,255,255,.85)}
-      .dot[data-s=saved]{background:#3f8f5f}.dot[data-s=unsaved]{background:#c9952b}.dot[data-s=error]{background:#c0392b}
-      .toast{position:absolute;right:0;bottom:20px;white-space:nowrap;font:13px system-ui,sans-serif;background:#222;color:#fff;
-        padding:6px 10px;border-radius:3px;opacity:0;transition:opacity .15s;pointer-events:none}
-      .toast.on{opacity:1}</style><div class="toast"></div><div class="dot"></div>`;
-    dot = root.querySelector(".dot");
-    toastEl = root.querySelector(".toast");
-    dot.addEventListener("click", () => { poll(); save("manual"); });
-    document.body.appendChild(host);
+  // ---------- building the document
+  function pageDoc(st) {
+    if (!st.acc.length) return null;
+    st.startedAt ||= new Date().toISOString();
+    return { convId: st.conv, incognito: st.incognito, title: S.plainTitle((st.acc.find(m => m.role === "user") || st.acc[0]).md), startedAt: st.startedAt, source: "page", messages: st.acc };
   }
-  function toast(text, ms = 3000) {
-    ensureUi();
-    if (!toastEl) return;
-    host.style.display = "";
-    toastEl.textContent = text;
-    toastEl.classList.add("on");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.classList.remove("on"); updateUi(); }, ms);
-  }
-  function tip(s) {
-    if (s === "saved") return `Saved ${state.lastSaved} · ${state.count} messages · click to save again`;
-    if (s === "unsaved") return "Unsaved changes · click to save";
-    if (s === "error") return `Save failed: ${state.error} · click to retry`;
-    return "Claude Chat Saver";
-  }
-  function updateUi() {
-    const s = state.acc.length ? state.saveState : "none";
-    const show = settings.showDot && state.acc.length > 0 && (state.incognito || settings.saveRegular);
-    if (show) ensureUi();
-    if (host) host.style.display = show ? "" : "none";
-    if (dot) { dot.dataset.s = s; dot.title = tip(s); }
-    chrome.runtime.sendMessage({ type: "badge", state: s, count: state.count || state.acc.length }).catch(() => {});
+  async function fullDoc(st) {
+    const page = pageDoc(st);
+    if (!page || !st.conv || st.noApi) return page;
+    try {
+      const api = await fetchChat(st.conv);
+      if (api.messages.length && S.related(page.messages.map(S.keyOf), api.messages.map(S.keyOf))) return { ...api, title: api.title || page.title, incognito: st.incognito };
+    } catch { if (st.incognito) st.noApi = true; }
+    return page;
   }
 
-  // ---------- watching
-  const autoWanted = st => settings.autoSave && !!st.key && (st.incognito || settings.saveRegular);
-  const unsaved = st => st.acc.length > 0 && st.lastChange > st.lastSaveAt;
-  function flush(st) {
-    if (!autoWanted(st) || !unsaved(st)) return;
-    if (st.saving) st.again = true; else save("closing", st);
+  // ---------- saving
+  const autoOn = st => settings.autoSave && !st.paused && !!st.key && (st.incognito || settings.autoScope === "all");
+  const unsaved = st => st.acc.length > 0 && st.lastChange > st.savedChange;
+  const ready = st => autoOn(st) && unsaved(st) && st.acc.length >= settings.minMessages;
+  async function save(st, opt = {}) {
+    if (st.saving && !opt.manual) { st.again = true; return { ok: true }; }
+    while (st.saving) await st.saving;
+    const job = doSave(st, opt);
+    st.saving = job;
+    const r = await job;
+    st.saving = null;
+    if (st.again) { st.again = false; if (ready(st)) save(st, { quick: true }); }
+    return r;
   }
+  async function doSave(st, { format, manual, quick }) {
+    const upTo = st.lastChange, fmt = format || settings.autoFormat;
+    st.lastSaveAt = Date.now();
+    try {
+      const doc = quick ? pageDoc(st) : await fullDoc(st);
+      if (!doc) return { ok: false, error: "No messages on this page yet." };
+      const r = await send({ type: "save", doc, chatId: st.chatId, format: fmt, manual: !!manual });
+      if (r && r.chatId) st.chatId = r.chatId;
+      if (!r || !r.ok) throw new Error((r && r.error) || "The save didn't finish.");
+      if (fmt === "pdf") return r;
+      Object.assign(st, { where: r.where, name: r.name, format: fmt, count: r.count, note: r.note || "", error: "",
+        lastSaved: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
+      if (fmt === settings.autoFormat || !autoOn(st)) st.savedChange = upTo;
+      st.state = unsaved(st) ? "unsaved" : "saved";
+      if (!manual) firstToast(r.where);
+      return r;
+    } catch (e) {
+      st.error = String(e.message || e);
+      st.state = "error";
+      return { ok: false, error: st.error };
+    } finally { if (st === cur) updateUi(); }
+  }
+  function flush(st) { if (ready(st)) save(st, { quick: true }); }
+  function maybeAutoSave(st) {
+    if (!ready(st) || st.saving) return;
+    const now = Date.now();
+    if (st.state === "error" && now - st.lastSaveAt < 30000) return;
+    const quiet = !document.querySelector('[data-is-streaming="true"]') && now - st.lastChange >= 4000;
+    if (settings.autoMode === "reply" && quiet) save(st);
+    if (settings.autoMode === "interval" && now - Math.max(st.lastSaveAt, st.firstChange) >= settings.autoEvery * 1000) save(st);
+  }
+
+  // ---------- watching the page
   function switchTo(key) {
-    const old = state;
-    flush(old);
-    if (old.conv) usedIds.add(old.conv);
-    state = newSession(key, old.lastSig);
+    flush(cur);
+    if (cur.conv) usedIds.add(cur.conv);
+    cur = newSession(key, cur.lastSig);
     updateUi();
   }
   function poll() {
     const key = pageKey();
-    if (key !== state.key) {
-      if (!state.key && key && key !== "incognito" && state.acc.length) { state.key = key; state.conv = key; }  // a new chat just got its ID
+    if (key !== cur.key) {
+      if (!cur.key && key && key !== "incognito" && cur.acc.length) { cur.key = key; cur.conv = key; }  // a new chat just got its ID
       else switchTo(key);
     }
-    const st = state;
+    const st = cur;
     if (st.key === "incognito" && !st.conv) st.conv = seenIds.filter(id => !usedIds.has(id)).pop() || null;
-    if (Date.now() < st.settleAt) return;  // let the previous chat leave the page first
-
-    const nodes = topLevel(document.querySelectorAll(MSG));
+    if (Date.now() < st.settleAt) return;
+    const nodes = [...document.querySelectorAll(MSG)].filter(n => !n.parentElement || !n.parentElement.closest(MSG));
     if (!nodes.length) {
       st.staleSig = "";
       if (st.acc.length) { flush(st); if (++st.emptyPolls >= 2) switchTo(key); }
@@ -215,208 +252,150 @@
     st.staleSig = "";
     if (sig !== st.lastSig) {
       st.lastSig = sig;
-      const merged = merge(st.acc, nodes.map(toMessage).filter(m => m.md));
+      const merged = S.merge(st.acc, nodes.map(toMessage).filter(m => m.md));
       if (JSON.stringify(merged) !== JSON.stringify(st.acc)) {
         st.acc = merged;
+        st.count = Math.max(st.count, merged.length);
         st.lastChange = Date.now();
-        if (st.saveState !== "error") st.saveState = "unsaved";
+        st.firstChange ||= st.lastChange;
+        if (st.state !== "error") st.state = "unsaved";
         updateUi();
       }
     }
     maybeAutoSave(st);
   }
-  function maybeAutoSave(st) {
-    if (!autoWanted(st) || st.saving || !st.acc.length) return;
-    const now = Date.now();
-    if (st.saveState === "error" && now - st.lastSaveAt >= 30000) return void save("auto", st);
-    if (!unsaved(st)) return;
-    const streaming = !!document.querySelector('[data-is-streaming="true"]');
-    if ((!streaming && now - st.lastChange >= 4000) || now - Math.max(st.lastSaveAt, st.since) >= 30000) save("auto", st);
+  async function checkFile(st = cur) {
+    if (!st.chatId || !["saved", "missing"].includes(st.state)) return;
+    const r = await send({ type: "exists", chatId: st.chatId, format: st.format }).catch(() => null);
+    if (!r || !["saved", "missing"].includes(st.state)) return;
+    const next = r.state === "missing" ? "missing" : "saved";
+    if (next !== st.state) { st.state = next; if (st === cur) updateUi(); }
   }
-  setInterval(poll, 1500);
-  addEventListener("pagehide", () => flush(state));
-  document.addEventListener("pointerdown", e => {  // save before the incognito "x" closes the chat
-    if (!e.target.closest || !e.target.closest('[data-testid="chat-header"] button, [data-testid="chat-header"] a')) return;
+  let ticks = 0;
+  const timer = setInterval(() => {
+    if (!alive()) { clearInterval(timer); if (host) host.remove(); return; }
     poll();
-    if (autoWanted(state) && unsaved(state)) { toast("Saving this chat…"); flush(state); }
+    if (++ticks % 10 === 0 && !document.hidden) checkFile();
+  }, 1500);
+  addEventListener("pagehide", () => { if (alive() && ready(cur)) send({ type: "save", doc: pageDoc(cur), chatId: cur.chatId }).catch(() => {}); });
+  document.addEventListener("visibilitychange", () => { if (alive() && document.hidden && settings.autoMode === "leave") flush(cur); });
+  document.addEventListener("pointerdown", e => {  // save before the incognito "x" closes the chat
+    if (!alive() || !e.target.closest || !e.target.closest('[data-testid="chat-header"] button, [data-testid="chat-header"] a')) return;
+    poll();
+    flush(cur);
   }, true);
 
-  // ---------- Claude's own data (complete chat), used only if it matches the page
-  async function fromApi(st) {
-    if (!org || !st.conv) return null;
-    const r = await fetch(`/api/organizations/${org}/chat_conversations/${st.conv}?tree=True&rendering_mode=messages&render_all_tools=true`, { credentials: "include" });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const data = await r.json();
-    const all = Array.isArray(data.chat_messages) ? data.chat_messages : [];
-    if (!all.length) return null;
-    const byId = new Map(all.map(m => [m.uuid, m]));
-    let path = [], m = byId.get(data.current_leaf_message_uuid), guard = 0;
-    while (m && guard++ < 10000) { path.unshift(m); m = byId.get(m.parent_message_uuid); }
-    if (!path.length) path = all;
-    return { title: data.name || "", started: data.created_at,
-      messages: path.map(x => ({ role: x.sender === "human" ? "user" : "assistant", md: apiText(x), time: x.created_at })).filter(x => x.md) };
+  // ---------- the dot (drag to move, click to save)
+  let host = null, box = null, dot = null, toastEl = null, toastTimer = 0;
+  const SIZE = 28;
+  function ensureUi() {
+    if (host || !document.body) return;
+    document.querySelectorAll("#claude-chat-saver-dot").forEach(e => e.remove());
+    host = document.createElement("div");
+    host.id = "claude-chat-saver-dot";
+    const root = host.attachShadow({ mode: "closed" });
+    root.innerHTML = `<style>
+      .box{position:fixed;width:${SIZE}px;height:${SIZE}px;z-index:2147483647;display:grid;place-items:center;cursor:pointer;touch-action:none;user-select:none}
+      .box.drag{cursor:grabbing}
+      .dot{width:12px;height:12px;border-radius:50%;background:#8d8d8d;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);transition:transform .1s}
+      .box:hover .dot{transform:scale(1.25)}.box:active .dot{transform:scale(.9)}
+      .dot[data-s=saved]{background:#2f9e63}.dot[data-s=unsaved],.dot[data-s=missing]{background:#d49a2a}.dot[data-s=error]{background:#c43d30}
+      .toast{position:absolute;white-space:nowrap;font:14px system-ui,sans-serif;background:#222;color:#fff;padding:7px 11px;border-radius:6px;opacity:0;transition:opacity .15s;pointer-events:none}
+      .toast.on{opacity:1}</style><div class="box"><div class="dot"></div><div class="toast"></div></div>`;
+    box = root.querySelector(".box"); dot = root.querySelector(".dot"); toastEl = root.querySelector(".toast");
+    let start = null;
+    box.addEventListener("pointerdown", e => { const r = box.getBoundingClientRect(); start = { x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false }; box.setPointerCapture(e.pointerId); });
+    box.addEventListener("pointermove", e => {
+      if (!start) return;
+      if (!start.moved && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return;
+      start.moved = true;
+      box.classList.add("drag");
+      moveTo(e.clientX - start.dx, e.clientY - start.dy);
+    });
+    box.addEventListener("pointerup", () => {
+      if (!start) return;
+      const moved = start.moved;
+      start = null;
+      box.classList.remove("drag");
+      if (moved) {
+        const r = box.getBoundingClientRect();
+        chrome.storage.local.set({ dotPos: { x: r.left / Math.max(1, innerWidth - SIZE), y: r.top / Math.max(1, innerHeight - SIZE) } });
+      } else manualSave();
+    });
+    box.addEventListener("pointercancel", () => { start = null; box.classList.remove("drag"); });
+    document.body.appendChild(host);
+    placeDot();
   }
-  function apiText(m) {
-    const parts = [];
-    for (const c of m.content || []) {
-      if (c.type === "text" && c.text) parts.push(c.text);
-      else if (c.type === "thinking" && settings.includeThinking && c.thinking) parts.push("> **Thinking**\n" + c.thinking.split("\n").map(l => "> " + l).join("\n"));
-    }
-    if (!parts.length && m.text) parts.push(m.text);
-    for (const f of [...(m.attachments || []), ...(m.files || []), ...(m.files_v2 || [])]) {
-      const name = f && (f.file_name || f.name);
-      if (name) parts.push(`_Attached: ${name}_`);
-    }
-    return parts.join("\n\n").trim();
+  function moveTo(x, y) {
+    const left = Math.min(Math.max(0, x), innerWidth - SIZE), top = Math.min(Math.max(0, y), innerHeight - SIZE);
+    box.style.left = left + "px";
+    box.style.top = top + "px";
+    toastEl.style.cssText = `${left > innerWidth / 2 ? "right:0" : "left:0"};${top > innerHeight / 2 ? `bottom:${SIZE + 4}px` : `top:${SIZE + 4}px`}`;
   }
-  const norm = s => s.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase().slice(0, 40);
-  const userKeys = msgs => msgs.filter(m => m.role === "user").map(m => norm(m.md)).filter(Boolean);
-  function matchesPage(st, apiMsgs) {
-    const page = userKeys(st.acc), api = userKeys(apiMsgs);
-    return !page.length || page.some(p => api.some(a => a.startsWith(p.slice(0, 20)) || p.startsWith(a.slice(0, 20))));
+  function placeDot() {
+    if (!box) return;
+    const p = settings.dotPos || { x: 0.99, y: 0.98 };
+    moveTo(p.x * (innerWidth - SIZE), p.y * (innerHeight - SIZE));
   }
-
-  // ---------- building the document and choosing its file
-  async function build(st) {
-    let messages = null, title = "";
-    st.note = "";
-    st.method = "page";
-    try {
-      const api = await fromApi(st);
-      if (api && matchesPage(st, api.messages)) {
-        messages = api.messages; title = api.title; st.method = "Claude data";
-        if (api.started && !isNaN(new Date(api.started))) st.startedAt = new Date(api.started);
-      } else if (api) st.note = "Claude data didn't match the page, so the page was used";
-    } catch (e) { st.note = `Claude data unavailable (${e.message || e}), so the page was used`; }
-    if (!messages) messages = st.acc;
-    if (!messages.length) return null;
-    st.count = messages.length;
-    if (!st.startedAt) st.startedAt = new Date();
-    const first = (messages.find(m => m.role === "user") || messages[0]).md;
-    st.docTitle = (title || S.plainTitle(first)).slice(0, 80);
-    return { title: st.docTitle, incognito: st.incognito, startedAt: st.startedAt.toISOString(), savedAt: new Date().toISOString(), source: st.method, messages };
+  addEventListener("resize", () => placeDot());
+  function toast(text, ms = 3000) {
+    ensureUi();
+    if (!host) return;
+    host.style.display = "";
+    toastEl.textContent = text;
+    toastEl.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.classList.remove("on"); updateUi(); }, ms);
   }
-
-  // The same chat always gets the same file. A shorter page-only view never replaces a longer saved copy.
-  async function pickFile(st, doc) {
-    const all = await chrome.storage.local.get(null);
-    let id = st.conv || st.tempId, rec = all["chat:" + id];
-    if (rec && rec.incognito !== st.incognito) { rec = null; if (st.incognito) id = st.tempId; }
-    const users = userKeys(doc.messages);
-    if (rec) {
-      doc.startedAt = rec.started;
-      const complete = doc.source === "Claude data" || (doc.messages.length >= rec.count && (!rec.first || users.includes(rec.first)));
-      if (!complete) {
-        st.note = "Only part of this chat was visible, so the longer saved copy was left alone";
-        return { base: rec.base + " (partial)", partial: true };
-      }
-      return { id, base: rec.base, started: rec.started, first: users[0] || "" };
-    }
-    let base = st.base;
-    if (!base) {
-      const taken = new Set(Object.entries(all).filter(([k, v]) => k.startsWith("chat:") && k !== "chat:" + id && v && v.base).map(([, v]) => v.base.toLowerCase()));
-      const wanted = S.fileBase(doc, settings, st.startedAt);
-      base = wanted;
-      for (let n = 2; taken.has(base.toLowerCase()); n++) base = `${wanted} ${n}`;
-    }
-    return { id, base, started: doc.startedAt, first: users[0] || "" };
+  async function firstToast(where) {
+    const { toastShown } = await chrome.storage.local.get({ toastShown: false });
+    if (!toastShown) { toast(`Auto-saving this chat to ${where}`, 6000); chrome.storage.local.set({ toastShown: true }); }
   }
-
-  // ---------- saving
-  function fail(st, msg) {
-    st.error = msg;
-    st.saveState = "error";
-    if (st === state) updateUi();
-    return { ok: false, error: msg, status: status() };
-  }
-  async function save(reason, st = state) {
-    if (st.saving) return { ok: false, error: "A save is already running.", status: status() };
-    st.saving = true;
-    st.lastSaveAt = Date.now();
-    try {
-      const doc = await build(st);
-      if (!doc) return { ok: false, error: "No messages found on this page.", status: status() };
-      const body = JSON.stringify(doc.messages);
-      if (body === st.lastBody && reason !== "manual") {
-        if (!unsaved(st)) st.saveState = "saved";
-        if (st === state) updateUi();
-        return { ok: true, status: status() };
-      }
-      const pick = await pickFile(st, doc);
-      const files = [{ name: pick.base + ".md", mime: "text/markdown", text: S.toMarkdown(doc, settings) }];
-      if (settings.autoHtml) files.push({ name: pick.base + ".html", mime: "text/html", text: S.toHTML(doc, settings) });
-      const res = await chrome.runtime.sendMessage({ type: "saveFiles", files });
-      if (!res || !res.ok) return fail(st, (res && res.error) || "Save failed");
-      if (!pick.partial) {
-        st.base = pick.base;
-        await chrome.storage.local.set({ ["chat:" + pick.id]: { base: pick.base, started: pick.started, first: pick.first, count: doc.messages.length, incognito: st.incognito } });
-      }
-      Object.assign(st, { lastBody: body, where: res.where, error: "", saveState: unsaved(st) ? "unsaved" : "saved",
-        lastSaved: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
-      if (res.note) st.note = res.note;
-      if (st === state) updateUi();
-      if (reason === "manual") toast(pick.partial ? "Saved the visible part as a separate file" : `Saved to ${res.where}`);
-      else chrome.storage.local.get({ toastShown: false }).then(v => {
-        if (!v.toastShown) { toast(`Claude Chat Saver is saving this chat to ${res.where}`, 6000); chrome.storage.local.set({ toastShown: true }); }
-      });
-      return { ok: true, status: status() };
-    } catch (e) {
-      return fail(st, String(e.message || e));
-    } finally {
-      st.saving = false;
-      if (st.again) { st.again = false; save("closing", st); }
-    }
-  }
-
-  async function exportAs(format) {
+  async function manualSave(format) {
     poll();
-    const st = state, doc = await build(st);
-    if (!doc) return { ok: false, error: "No messages found on this page." };
-    const { base } = await pickFile(st, doc);
-    if (format === "pdf" || format === "docx") return chrome.runtime.sendMessage({ type: "openExport", format, doc, base, settings });
-    const kinds = { md: ["md", "text/markdown", S.toMarkdown], html: ["html", "text/html", S.toHTML], txt: ["txt", "text/plain", S.toText], json: ["json", "application/json", S.toJSON] };
-    const [ext, mime, render] = kinds[format] || kinds.md;
-    const res = await chrome.runtime.sendMessage({ type: "saveFiles", keepInList: true, files: [{ name: `${base}.${ext}`, mime, text: render(doc, settings) }] });
-    if (res && res.ok) toast(`Exported to ${res.where}`);
-    return res;
+    const r = await save(cur, { manual: true, format });
+    toast(!r.ok ? r.error : format === "pdf" ? "Opening the print view" : `Saved to ${r.where}`);
+    return r;
+  }
+  function updateUi() {
+    if (!alive()) return;
+    const st = cur, s = st.acc.length ? st.state : "none";
+    const show = settings.showDot && st.acc.length > 0;
+    if (show) ensureUi();
+    if (host) host.style.display = show ? "" : "none";
+    if (dot) {
+      dot.dataset.s = s;
+      box.title = { saved: `Saved at ${st.lastSaved}`, unsaved: st.paused ? "Auto-save paused for this chat" : "Changes not saved yet", missing: "The file was deleted from disk", error: st.error }[s] + ". Click to save, drag to move.";
+    }
+    send({ type: "badge", state: s, count: st.count }).catch(() => {});
   }
 
   async function saveSelection() {
     const sel = getSelection();
-    if (!sel || sel.isCollapsed) return { ok: false, error: "Select some text first." };
-    const box = document.createElement("div");
-    for (let i = 0; i < sel.rangeCount; i++) box.appendChild(sel.getRangeAt(i).cloneContents());
-    const text = clean(md(box));
-    if (!text) return { ok: false, error: "Nothing readable in the selection." };
-    const now = new Date(), chat = state.docTitle || "Claude chat";
-    const doc = { title: `Selection from: ${chat}`.slice(0, 90), incognito: isIncognitoPage(), startedAt: now.toISOString(), savedAt: now.toISOString(), source: "selection", messages: [{ role: "excerpt", md: text }] };
-    const base = `${S.fileBase({ title: chat }, settings, now)} selection ${String(now.getTime()).slice(-6)}`;
-    const files = [{ name: base + ".md", mime: "text/markdown", text: S.toMarkdown(doc, settings) }];
-    if (settings.autoHtml) files.push({ name: base + ".html", mime: "text/html", text: S.toHTML(doc, settings) });
-    const res = await chrome.runtime.sendMessage({ type: "saveFiles", files, keepInList: true });
-    toast(res && res.ok ? `Selection saved to ${res.where}` : `Couldn't save the selection: ${(res && res.error) || "unknown error"}`);
-    return res;
+    if (!sel || sel.isCollapsed) return { ok: false };
+    const holder = document.createElement("div");
+    for (let i = 0; i < sel.rangeCount; i++) holder.appendChild(sel.getRangeAt(i).cloneContents());
+    const text = clean(md(holder));
+    if (!text) return { ok: false };
+    const doc = { incognito: isIncognitoPage(), title: "Selection - " + S.plainTitle(text).slice(0, 60), startedAt: new Date().toISOString(), source: "selection", messages: [{ role: "excerpt", md: text }] };
+    const r = await send({ type: "save", doc, manual: true, fresh: true });
+    toast(r && r.ok ? `Selection saved to ${r.where}` : `Couldn't save: ${(r && r.error) || "unknown error"}`);
+    return r;
   }
-
-  function status() {
-    const st = state;
-    return { incognito: st.incognito, count: st.count || st.acc.length, lastSaved: st.lastSaved, method: st.method,
-      note: st.note, error: st.error, saveState: st.saveState, where: st.where, file: st.base };
-  }
-  function diagnostics() {
-    const ids = ["incognito-frame", "chat-header", "transcript-list", "user-message", "assistant-message", "file-thumbnail"];
-    return { version: chrome.runtime.getManifest().version, page: (location.pathname + location.search).replace(new RegExp(UUID, "gi"), "x"),
-      found: Object.fromEntries(ids.map(id => [id, document.querySelectorAll(`[data-testid="${id}"]`).length])),
-      conversationIdSeen: !!state.conv, organizationIdSeen: !!org, route: state.method || "(not saved yet)", messages: state.acc.length,
-      saveState: state.saveState, lastSaved: state.lastSaved, where: state.where, note: state.note, error: state.error, browser: navigator.userAgent };
-  }
-
-  chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-    const run = p => { p.then(reply, e => reply({ ok: false, error: String(e.message || e) })); return true; };
-    if (msg.type === "status") { poll(); reply(status()); return; }
-    if (msg.type === "diagnostics") { reply(diagnostics()); return; }
-    if (msg.type === "save") { poll(); return run(save("manual")); }
-    if (msg.type === "export") return run(exportAs(msg.format));
-    if (msg.type === "saveSelection") return run(saveSelection());
+  const status = () => ({ state: cur.acc.length ? cur.state : "none", incognito: cur.incognito, count: cur.count, lastSaved: cur.lastSaved, where: cur.where, name: cur.name,
+    note: cur.note, error: cur.error, paused: cur.paused, auto: autoOn(cur), chatId: cur.chatId, format: cur.format });
+  const actions = {
+    status: async () => { poll(); await checkFile(); return status(); },
+    saveAs: async m => ({ ...(await manualSave(m.format)), status: status() }),
+    pause: async () => { cur.paused = !cur.paused; updateUi(); return status(); },
+    markdown: async () => { poll(); const d = await fullDoc(cur); return d ? { ok: true, text: S.toMarkdown({ ...d, savedAt: new Date().toISOString() }, { ...settings, frontMatter: false }) } : { ok: false, error: "No messages on this page yet." }; },
+    saveSelection, usage: async () => ({ ok: true, items: await usage() }),
+    listChats: async m => ({ ok: true, items: await listChats(m.offset) }),
+    getChat: async m => ({ ok: true, doc: await fetchChat(m.id) })
+  };
+  chrome.runtime.onMessage.addListener((m, _s, reply) => {
+    if (!actions[m.type]) return;
+    actions[m.type](m).then(reply, e => reply({ ok: false, error: String(e.message || e) }));
+    return true;
   });
 })();

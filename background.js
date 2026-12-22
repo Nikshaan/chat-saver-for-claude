@@ -1,107 +1,146 @@
-// Writes files (to your chosen folder or Downloads), keeps the toolbar badge, handles the shortcut and right-click menu.
-const DEFAULT_SUB = "Claude chats";
+// Decides which file a chat belongs to, then writes it. One save at a time, so files never clash.
+importScripts("shared.js", "docx.js", "db.js");
+const S = globalThis.CCS, DB = globalThis.CCSDB;
+const getSettings = () => chrome.storage.local.get(S.DEFAULTS);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.removeAll(() => chrome.contextMenus.create({
-    id: "save-selection", title: "Save selection as Markdown", contexts: ["selection"], documentUrlPatterns: ["https://claude.ai/*"] }));
+chrome.runtime.onInstalled.addListener(async () => {
+  chrome.contextMenus.removeAll(() => chrome.contextMenus.create({ id: "sel", title: "Save selection", contexts: ["selection"], documentUrlPatterns: ["https://claude.ai/*"] }));
+  for (const t of await chrome.tabs.query({ url: "https://claude.ai/*" })) S.tab(t.id, { type: "status" }).catch(() => {});  // attach to open chats
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => { if (info.menuItemId === "sel" && tab) S.tab(tab.id, { type: "saveSelection" }).catch(() => {}); });
+chrome.commands.onCommand.addListener(async () => {
+  const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (t && /^https:\/\/claude\.ai\//.test(t.url || "")) S.tab(t.id, { type: "saveAs" }).catch(() => {});
 });
 
-async function toTab(tabId, msg) {
-  try { return await chrome.tabs.sendMessage(tabId, msg); }
-  catch {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["shared.js", "content.js"] });
-    await new Promise(r => setTimeout(r, 400));
-    return chrome.tabs.sendMessage(tabId, msg);
-  }
-}
-chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId === "save-selection" && tab) toTab(tab.id, { type: "saveSelection" }).catch(() => {});
-});
-chrome.commands.onCommand.addListener(async cmd => {
-  if (cmd !== "save-chat") return;
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab && /^https:\/\/claude\.ai\//.test(tab.url || "")) toTab(tab.id, { type: "save" }).catch(() => {});
-});
-
+// ---------- messages
+let queue = Promise.resolve();
+const inLine = fn => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
+const handlers = {
+  save: m => inLine(() => saveChat(m)),
+  exists: async m => { const meta = await DB.meta(m.chatId); return { state: meta ? await fileState(meta, m.format) : "none" }; },
+  badge: (m, sender) => { if (sender.tab) setBadge(sender.tab.id, m.state, m.count); return {}; }
+};
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (msg.target === "offscreen") return;
-  if (msg.type === "saveFiles") {
-    saveFiles(msg.files, !!msg.keepInList).then(reply, e => reply({ ok: false, error: String((e && e.message) || e) }));
-    return true;
-  }
-  if (msg.type === "badge" && sender.tab) { setBadge(sender.tab.id, msg.state, msg.count); return; }
-  if (msg.type === "openExport") {
-    chrome.storage.session.set({ exportJob: { format: msg.format, doc: msg.doc, base: msg.base, settings: msg.settings } })
-      .then(() => chrome.tabs.create({ url: "export.html" }))
-      .then(() => reply({ ok: true, where: "a new tab" }), e => reply({ ok: false, error: String(e) }));
-    return true;
-  }
-  if (msg.type === "lastFile") { chrome.storage.session.get({ lastId: null }).then(reply); return true; }
+  if (msg.target === "offscreen" || !handlers[msg.type]) return;
+  Promise.resolve().then(() => handlers[msg.type](msg, sender)).then(reply, e => reply({ ok: false, error: String((e && e.message) || e) }));
+  return true;
 });
-
 function setBadge(tabId, state, count) {
-  const text = state === "error" ? "!" : state === "unsaved" ? "•" : state === "saved" && count ? String(Math.min(count, 999)) : "";
-  const color = state === "error" ? "#c0392b" : state === "unsaved" ? "#c9952b" : "#3f8f5f";
-  chrome.action.setBadgeText({ tabId, text }).catch(() => {});
-  chrome.action.setBadgeBackgroundColor({ tabId, color }).catch(() => {});
+  const bad = state === "error" || state === "missing";
+  chrome.action.setBadgeText({ tabId, text: bad ? "!" : state === "unsaved" ? "•" : state === "saved" ? String(Math.min(count, 999)) : "" }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ tabId, color: state === "error" ? "#b3372b" : state === "saved" ? "#2f7d55" : "#b9821f" }).catch(() => {});
 }
 
-async function saveFiles(files, keepInList) {
-  const s = await chrome.storage.local.get({ useFolder: false, subfolder: DEFAULT_SUB });
-  if (s.useFolder) {
-    try {
-      await ensureOffscreen();
-      const r = await chrome.runtime.sendMessage({ target: "offscreen", type: "write", files });
-      if (r && r.ok) return r;
-      const note = r && r.error === "permission" ? "Your folder needs re-allowing in Settings; saved to Downloads instead" : "Couldn't write to your folder; saved to Downloads instead";
-      return { ...(await toDownloads(files, s.subfolder, keepInList)), note };
-    } catch (e) {
-      return { ...(await toDownloads(files, s.subfolder, keepInList)), note: "Folder write failed; saved to Downloads instead" };
-    }
+// ---------- finding the chat's existing file
+async function findMeta(doc, chatId) {
+  if (chatId) { const m = await DB.meta(chatId); if (m) return m; }
+  const metas = await DB.metas(), keys = doc.messages.map(S.keyOf);
+  const byId = doc.convId && metas.find(m => m.convId === doc.convId && !!m.incognito === !!doc.incognito);
+  if (byId && (!doc.incognito || S.related(byId.keys, keys))) return byId;
+  if (!doc.incognito) return null;
+  return metas.filter(m => m.incognito).sort((a, b) => b.updated.localeCompare(a.updated)).find(m => S.sameChat(m.keys, keys)) || null;  // a restored tab
+}
+async function newBase(doc, s, fmt) {
+  const taken = new Set((await DB.metas()).map(m => m.base.toLowerCase()));
+  if (doc.convId) {  // files made by version 2.1
+    const k = "chat:" + doc.convId, old = (await chrome.storage.local.get(k))[k];
+    if (old && old.base && !taken.has(old.base.toLowerCase())) return old.base;
   }
-  return toDownloads(files, s.subfolder, keepInList);
+  const want = S.fileBase(doc.title, doc.startedAt, s);
+  for (let n = 1; ; n++) {
+    const base = n === 1 ? want : `${want} ${n}`;
+    if (taken.has(base.toLowerCase())) continue;
+    if (s.useFolder && fmt !== "pdf") { const r = await offscreen({ op: "exists", name: `${base}.${fmt}` }); if (r.ok && r.exists) continue; }
+    return base;
+  }
 }
 
-async function ensureOffscreen() {
-  const existing = chrome.runtime.getContexts ? await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] }) : [];
-  if (existing.length) return;
-  await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["BLOBS"], justification: "Write saved chats to the folder you chose" })
-    .catch(e => { if (!/single offscreen/i.test(String(e))) throw e; });
+async function saveChat({ doc, chatId, format, manual, fresh }) {
+  const s = await getSettings(), fmt = format || s.autoFormat, now = new Date().toISOString();
+  let meta = fresh ? null : await findMeta(doc, chatId), messages = doc.messages;
+  if (meta && doc.source === "page") {
+    const body = await DB.body(meta.id);
+    if (body) messages = S.merge(body.messages, messages);
+    else if (messages.length < meta.keys.length) return { ok: false, chatId: meta.id, error: "Only part of this chat is on screen. Scroll to the top, then save again." };
+  }
+  const sig = S.hash(JSON.stringify(messages.map(m => [m.role, m.md]))), place = s.useFolder ? "folder" : "downloads";
+  const old = meta && meta.files[fmt];
+  const result = m => ({ ok: true, chatId: m.id, format: fmt, count: messages.length });
+  if (meta && !manual && old && old.sig === sig && old.place === place) return { ...result(meta), name: old.name, where: old.where };
+
+  const title = doc.title || (meta && meta.title) || "Claude chat";
+  const out = { title, incognito: !!doc.incognito, startedAt: (meta && meta.started) || doc.startedAt, savedAt: now, messages };
+  meta = { files: {}, ...(meta || { id: crypto.randomUUID(), base: await newBase({ ...doc, title }, s, fmt), started: doc.startedAt }),
+    convId: doc.convId || (meta && meta.convId) || null, title, incognito: !!doc.incognito, updated: now,
+    remoteUpdated: doc.remoteUpdated || (meta && meta.remoteUpdated) || null, keys: messages.map(S.keyOf), count: messages.length };
+  await DB.putMeta(meta);  // the inside copy is safe before the file is written
+  if (s.keepCopies) await DB.putBody({ id: meta.id, messages }); else await DB.dropBody(meta.id);
+
+  if (fmt === "pdf") {
+    await chrome.storage.session.set({ printJob: { doc: out, base: meta.base, settings: s } });
+    await chrome.tabs.create({ url: "print.html" });
+    return { ...result(meta), where: "a print view" };
+  }
+  const w = await writeFile(`${meta.base}.${fmt}`, S.render(fmt, out, s), s, old);
+  meta.files[fmt] = { ...w.file, where: w.where, sig };
+  meta.last = fmt;
+  await DB.putMeta(meta);
+  return { ...result(meta), name: w.file.name, where: w.where, note: w.note };
 }
 
-function dataUrl(f) {
-  if (f.base64) return `data:${f.mime};base64,${f.base64}`;
-  const bytes = new TextEncoder().encode(f.text);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${f.mime};charset=utf-8;base64,${btoa(bin)}`;
+// ---------- writing
+let opening = null;
+async function offscreen(msg) {
+  opening ||= (async () => {
+    if (!(await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).length)
+      await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["BLOBS"], justification: "Prepare chat files and write them to the folder you chose" });
+  })().finally(() => { opening = null; });
+  await opening;
+  return (await chrome.runtime.sendMessage({ target: "offscreen", ...msg })) || { ok: false, error: "no answer" };
 }
-function waitDone(id) {
-  return new Promise(resolve => {
-    const timer = setTimeout(done, 20000);
-    function on(d) { if (d.id === id && d.state && d.state.current !== "in_progress") done(); }
-    function done() { clearTimeout(timer); chrome.downloads.onChanged.removeListener(on); resolve(); }
-    chrome.downloads.onChanged.addListener(on);
-  });
+async function writeFile(name, file, s, old) {
+  if (!s.useFolder) return download(name, file, s, old);
+  const r = await offscreen({ op: "write", name, ...file });
+  if (r.ok) return { where: r.folder, file: { place: "folder", name } };
+  const d = await download(name, file, s, old);
+  d.note = r.error === "permission" ? "Chrome needs your OK for the folder again, so this went to Downloads. Open Settings to allow it."
+    : `Couldn't write to your folder (${r.error}), so this went to Downloads.`;
+  return d;
 }
-async function toDownloads(files, sub, keepInList) {
-  const folder = String(sub || "").replace(/[\\:*?"<>|]+/g, " ").replace(/^\/+|\/+$/g, "").trim();
-  const quiet = typeof chrome.downloads.setUiOptions === "function" && !keepInList;
-  if (quiet) await chrome.downloads.setUiOptions({ enabled: false }).catch(() => {});
+const ours = d => (d.url || "").startsWith("blob:" + chrome.runtime.getURL(""));
+async function hideDownloadUi() {  // the button stays hidden until you download something yourself
+  const busy = await chrome.downloads.search({ state: "in_progress" });
+  if (!busy.some(d => !ours(d))) await chrome.downloads.setUiOptions({ enabled: false }).catch(() => {});
+}
+const showDownloadUi = () => chrome.downloads.setUiOptions({ enabled: true }).catch(() => {});
+chrome.downloads.onCreated.addListener(d => { if (!ours(d)) showDownloadUi(); });
+chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && c.useFolder && c.useFolder.newValue) showDownloadUi(); });
+
+async function download(name, file, s, old) {
+  const { url, error } = await offscreen({ op: "url", ...file });
+  if (!url) throw new Error(error || "couldn't prepare the file");
   try {
-    const { lastId } = await chrome.storage.session.get({ lastId: null });
-    let newLast = null;
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i];
-      const id = await chrome.downloads.download({ url: dataUrl(f), filename: folder ? `${folder}/${f.name}` : f.name, conflictAction: "overwrite", saveAs: false });
-      await waitDone(id);
-      if (i === 0) newLast = id;
-      else if (!keepInList) await chrome.downloads.erase({ id }).catch(() => {});  // removes the list entry only
+    await hideDownloadUi();
+    const sub = String(s.subfolder || "").split("/").map(p => p.replace(/[\\:*?"<>|~]+/g, " ").trim().replace(/^\.+/, "")).filter(Boolean).join("/");
+    const id = await chrome.downloads.download({ url, filename: sub ? `${sub}/${name}` : name, conflictAction: "overwrite", saveAs: false });
+    for (let n = 0; ; n++) {
+      const [d] = await chrome.downloads.search({ id });
+      if (d && d.state === "complete") break;
+      if (!d || d.state === "interrupted" || n > 100) throw new Error(`Chrome couldn't save the file (${(d && d.error) || "no response"})`);
+      await sleep(200);
     }
-    if (lastId && lastId !== newLast && !keepInList) await chrome.downloads.erase({ id: lastId }).catch(() => {});
-    if (newLast !== null) await chrome.storage.session.set({ lastId: newLast });
-    return { ok: true, where: `Downloads/${folder ? folder + "/" : ""}` };
-  } finally {
-    if (quiet) chrome.downloads.setUiOptions({ enabled: true }).catch(() => {});
-  }
+    if (old && old.dlId && old.dlId !== id) chrome.downloads.erase({ id: old.dlId }).catch(() => {});  // list entry only, not the file
+    return { where: `Downloads${sub ? "/" + sub : ""}`, file: { place: "downloads", name, dlId: id } };
+  } finally { offscreen({ op: "revoke", url }).catch(() => {}); }
+}
+async function fileState(meta, fmt) {
+  const f = meta.files[fmt || meta.last];
+  if (!f) return "none";
+  if (f.place === "folder") { const r = await offscreen({ op: "exists", name: f.name }); return !r.ok ? "unknown" : r.exists ? "ok" : "missing"; }
+  const look = async () => (await chrome.downloads.search({ id: f.dlId }))[0];
+  let d = await look();  // the first look asks Chrome to check the disk
+  if (d && d.exists) { await sleep(600); d = await look(); }
+  return !d ? "unknown" : d.exists ? "ok" : "missing";
 }

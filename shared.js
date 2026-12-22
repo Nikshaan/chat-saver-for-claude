@@ -1,42 +1,90 @@
-globalThis.CCS = globalThis.CCS || (() => {
+// Settings, chat matching and every output format. Used by all parts of the extension.
+globalThis.CCS = (() => {
   "use strict";
-  const DEFAULTS = { autoSave: true, saveRegular: true, autoHtml: true, showDot: true, frontMatter: true, timestamps: false,
-    includeThinking: false, nameTemplate: "{date} {time} {title}", subfolder: "Claude chats", useFolder: false };
+  const DEFAULTS = {
+    autoSave: true, autoScope: "incognito", autoMode: "reply", autoEvery: 300, autoFormat: "md", minMessages: 2,
+    keepCopies: true, showDot: true, dotPos: null, showUsage: true,
+    frontMatter: true, timestamps: false, includeThinking: false,
+    nameTemplate: "{date} {time} {title}", subfolder: "Claude chats", useFolder: false
+  };
+  const FORMATS = { md: "Markdown", pdf: "PDF", docx: "Word", html: "HTML", txt: "Text", json: "JSON" };
+  const MIME = { md: "text/markdown", html: "text/html", txt: "text/plain", json: "application/json",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
   const WHO = { user: "You", assistant: "Claude", excerpt: "Selection" };
+
   const pad = n => String(n).padStart(2, "0");
   const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const hm = (d, sep = ":") => `${pad(d.getHours())}${sep}${pad(d.getMinutes())}`;
-  const asDate = v => { const d = v instanceof Date ? v : new Date(v); return isNaN(d) ? null : d; };
+  const asDate = v => { const d = new Date(v); return isNaN(d) ? null : d; };
   const when = v => { const d = asDate(v); return d ? `${ymd(d)} ${hm(d)}` : ""; };
-  const hmOf = v => { const d = asDate(v); return d ? hm(d) : ""; };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  function plainTitle(md) {
-    const line = (md || "").split("\n").map(l => l.replace(/[#*_`>\[\]()!|~]/g, " ").replace(/\s+/g, " ").trim()).find(Boolean);
-    return line ? line.slice(0, 80) : "Claude chat";
-  }
-  function fileBase(doc, s, started) {
-    const d = asDate(started || doc.startedAt) || new Date();
-    const title = (doc.title || "chat").replace(/[\\/:*?"<>|#%{}~&]+/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 8).join(" ").slice(0, 60);
-    const name = (s.nameTemplate || DEFAULTS.nameTemplate).replace(/\{date\}/g, ymd(d)).replace(/\{time\}/g, hm(d, "-")).replace(/\{title\}/g, title);
-    return name.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+|\.+$/g, "").slice(0, 120) || "chat";
-  }
-  function turns(doc) {
-    const out = [];
-    for (const m of doc.messages) {
-      const last = out[out.length - 1];
-      if (last && last.role === m.role) last.parts.push(m.md);
-      else out.push({ role: m.role, time: m.time, parts: [m.md] });
-    }
+  // ---------- names
+  function clip(str, bytes) {
+    const enc = new TextEncoder();
+    let out = "", n = 0;
+    for (const ch of str) { n += enc.encode(ch).length; if (n > bytes) break; out += ch; }
     return out;
   }
-  const metaLine = doc => `Saved from Claude${doc.incognito ? " (incognito chat)" : ""} · started ${when(doc.startedAt)} · saved ${when(doc.savedAt)} · ${doc.messages.length} messages · source: ${doc.source}`;
-  const whoLine = (t, s, sep) => (WHO[t.role] || t.role) + (s.timestamps && t.time ? sep + hmOf(t.time) : "");
-
-  // ---------- Markdown parsing (used for HTML, PDF and Word)
-  function splitRow(line) {
-    return line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
+  const safeName = s => clip(String(s).normalize("NFC").replace(/[^\p{L}\p{M}\p{N} ._,()+&'-]+/gu, " ").replace(/\s+/g, " ").trim(), 180)
+    .replace(/^[. ]+|[. ]+$/g, "") || "chat";
+  function plainTitle(md) {
+    const line = (md || "").split("\n").filter(l => !l.startsWith("_Attached:"))
+      .map(l => l.replace(/[#*_`>\[\]()!|~]/g, " ").replace(/\s+/g, " ").trim()).find(Boolean);
+    return line ? line.slice(0, 80) : "Claude chat";
   }
+  function fileBase(title, started, s) {
+    const d = asDate(started) || new Date();
+    const short = safeName(title || "chat").split(" ").slice(0, 9).join(" ");
+    return safeName((s.nameTemplate || DEFAULTS.nameTemplate).replace(/\{date\}/g, ymd(d)).replace(/\{time\}/g, hm(d, "-")).replace(/\{title\}/g, short));
+  }
+  function autoSummary(s) {
+    const t = s.autoEvery, every = t % 60 ? `${t} seconds` : t === 60 ? "minute" : `${t / 60} minutes`;
+    const mode = s.autoMode === "interval" ? `Every ${every}` : s.autoMode === "leave" ? "When you leave the chat" : "After each reply";
+    return `${mode} · ${FORMATS[s.autoFormat]}`;
+  }
+
+  // ---------- recognising the same chat
+  function keyOf(m) {
+    const t = m.md.replace(/^(_Attached:|>).*$/gm, "").replace(/^`{3,}.*$/gm, "").replace(/\]\([^)]*\)/g, "]");
+    return (m.role === "user" ? "u:" : "a:") + (t.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase().slice(0, 60) || m.md.slice(0, 20));
+  }
+  const like = (a, b) => a === b || (Math.min(a.length, b.length) >= 22 && (a.startsWith(b) || b.startsWith(a)));
+  const related = (a, b) => a.some(k => k.startsWith("u:") && b.some(x => like(k, x)));
+  function sameChat(saved, now) {
+    const core = saved.length >= 4 ? saved.slice(0, -1) : saved;  // the last reply may have been cut short
+    if (saved.length >= 2 && core.length <= now.length && core.every((k, i) => like(k, now[i]))) return true;
+    const part = now.length >= 4 ? now.slice(0, -1) : now;
+    if (part.length < 3) return false;
+    for (let i = 0; i + part.length <= saved.length; i++) if (part.every((k, j) => like(k, saved[i + j]))) return true;
+    return false;
+  }
+  // Lines up what is visible now with what was seen before, so nothing is lost or repeated.
+  function merge(acc, vis) {
+    if (!acc.length) return vis.slice();
+    if (!vis.length) return acc.slice();
+    const A = acc.map(keyOf), V = vis.map(keyOf);
+    let at = null, top = 0;
+    for (let d = 1 - V.length; d < A.length; d++) {
+      let score = 0;
+      for (let k = Math.max(0, -d); k < V.length && d + k < A.length; k++) if (like(A[d + k], V[k])) score++;
+      if (score > top) { top = score; at = d; }
+    }
+    if (at === null) return acc.concat(vis);
+    const mid = vis.map((m, k) => {
+      const old = acc[at + k];
+      return old && like(A[at + k], V[k]) && old.md.length >= m.md.length ? old : m;
+    });
+    return acc.slice(0, Math.max(0, at)).concat(mid, acc.slice(Math.max(0, at + vis.length)));
+  }
+  function hash(str) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+  }
+
+  // ---------- Markdown parsing (for HTML, PDF and Word)
+  const splitRow = line => line.trim().replace(/^\||\|$/g, "").split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
   function parseBlocks(md) {
     const lines = String(md).split("\n"), blocks = [];
     let i = 0, m;
@@ -44,9 +92,9 @@ globalThis.CCS = globalThis.CCS || (() => {
       const line = lines[i];
       if (!line.trim()) { i++; continue; }
       if ((m = line.match(/^(`{3,})(.*)$/))) {
-        const fence = m[1], body = [];
+        const body = [];
         i++;
-        while (i < lines.length && !lines[i].startsWith(fence)) body.push(lines[i++]);
+        while (i < lines.length && !lines[i].startsWith(m[1])) body.push(lines[i++]);
         i++;
         blocks.push({ t: "code", lang: m[2].trim(), text: body.join("\n") });
       } else if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
@@ -65,8 +113,8 @@ globalThis.CCS = globalThis.CCS || (() => {
       } else if (/^([-*+]|\d+[.)])\s+/.test(line)) {
         const ordered = /^\d/.test(line), items = [];
         while (i < lines.length) {
-          const lm = lines[i].match(/^([-*+]|\d+[.)])\s+(.*)$/);
-          if (lm) { items.push([lm[2]]); i++; }
+          const li = lines[i].match(/^([-*+]|\d+[.)])\s+(.*)$/);
+          if (li) { items.push([li[2]]); i++; }
           else if (/^\s{2,}\S/.test(lines[i])) { items[items.length - 1].push(lines[i].replace(/^\s{2,4}/, "")); i++; }
           else if (!lines[i].trim() && /^(\s{2,}\S|([-*+]|\d+[.)])\s)/.test(lines[i + 1] || "")) { items[items.length - 1].push(""); i++; }
           else break;
@@ -97,15 +145,29 @@ globalThis.CCS = globalThis.CCS || (() => {
     if (last < text.length) out.push({ ...f, text: text.slice(last) });
     return out;
   }
+  const isLink = h => /^(https?:|mailto:)/i.test(h || "");
 
-  // ---------- HTML (also used for PDF)
+  // ---------- document pieces
+  function turns(doc) {
+    const out = [];
+    for (const m of doc.messages) {
+      const last = out[out.length - 1];
+      if (last && last.role === m.role) last.parts.push(m.md);
+      else out.push({ role: m.role, time: m.time, parts: [m.md] });
+    }
+    return out;
+  }
+  const metaLine = doc => `Saved from Claude${doc.incognito ? " (incognito chat)" : ""} · started ${when(doc.startedAt)} · saved ${when(doc.savedAt)} · ${doc.messages.length} messages`;
+  const whoLine = (t, s, sep) => { const d = s.timestamps && t.time ? asDate(t.time) : null; return (WHO[t.role] || t.role) + (d ? sep + hm(d) : ""); };
+
+  // ---------- formats
   const DOC_CSS = `body{font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;max-width:46rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a;background:#fff}
 h1{font-size:1.45rem;margin:0 0 .25rem}.meta{color:#666;font-size:.85rem;margin:0 0 2rem}
-.turn{margin:1.5rem 0;padding-top:1rem;border-top:1px solid #e3e3e3}.who{font-weight:600;font-size:.8rem;color:#555;margin-bottom:.5rem;text-transform:uppercase;letter-spacing:.03em}
-pre{background:#f5f5f5;padding:.75rem;overflow:auto;font-size:.85rem;border-radius:3px}code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.turn{margin:1.5rem 0;padding-top:1rem;border-top:1px solid #e3e3e3}.who{font-weight:600;color:#555;margin-bottom:.5rem}
+pre{background:#f5f5f5;padding:.75rem;overflow:auto;font-size:.85rem;border-radius:4px}code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
 table{border-collapse:collapse;margin:.5rem 0}td,th{border:1px solid #ddd;padding:.3rem .55rem;text-align:left}
 blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{color:#1a5fb4}
-@media print{body{margin:0;max-width:none}pre{white-space:pre-wrap}.turn{break-inside:auto}}`;
+@media print{body{margin:0;max-width:none}pre{white-space:pre-wrap;overflow-wrap:anywhere}}`;
   function inlineHtml(text) {
     return inline(text).map(t => {
       let h = esc(t.text).replace(/\n/g, "<br>");
@@ -113,8 +175,7 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
       if (t.b) h = `<strong>${h}</strong>`;
       if (t.i) h = `<em>${h}</em>`;
       if (t.s) h = `<del>${h}</del>`;
-      if (t.href && /^(https?:|mailto:)/i.test(t.href)) h = `<a href="${esc(t.href)}">${h}</a>`;
-      return h;
+      return isLink(t.href) ? `<a href="${esc(t.href)}">${h}</a>` : h;
     }).join("");
   }
   function blocksHtml(blocks) {
@@ -122,74 +183,48 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
       switch (b.t) {
         case "h": { const n = Math.min(b.level + 1, 6); return `<h${n}>${inlineHtml(b.text)}</h${n}>`; }
         case "p": return `<p>${inlineHtml(b.text)}</p>`;
-        case "code": return `<pre><code${b.lang ? ` class="language-${esc(b.lang)}"` : ""}>${esc(b.text)}</code></pre>`;
+        case "code": return `<pre><code>${esc(b.text)}</code></pre>`;
         case "quote": return `<blockquote>${blocksHtml(b.blocks)}</blockquote>`;
         case "hr": return "<hr>";
         case "list": { const tag = b.ordered ? "ol" : "ul"; return `<${tag}>${b.items.map(it => `<li>${blocksHtml(it)}</li>`).join("")}</${tag}>`; }
-        case "table": return `<table>${b.rows.map((r, i) => `<tr>${r.map(c => i ? `<td>${inlineHtml(c)}</td>` : `<th>${inlineHtml(c)}</th>`).join("")}</tr>`).join("")}</table>`;
+        case "table": return `<table>${b.rows.map((r, i) => `<tr>${r.map(c => (i ? `<td>${inlineHtml(c)}</td>` : `<th>${inlineHtml(c)}</th>`)).join("")}</tr>`).join("")}</table>`;
         default: return "";
       }
     }).join("");
   }
-  function renderBody(doc, s) {
-    let h = `<h1>${esc(doc.title)}</h1><p class="meta">${esc(metaLine(doc))}</p>`;
-    for (const t of turns(doc)) h += `<section class="turn"><div class="who">${esc(whoLine(t, s, " · "))}</div>${t.parts.map(p => blocksHtml(parseBlocks(p))).join("")}</section>`;
-    return h;
-  }
+  const renderBody = (doc, s) => `<h1>${esc(doc.title)}</h1><p class="meta">${esc(metaLine(doc))}</p>` +
+    turns(doc).map(t => `<section class="turn"><div class="who">${esc(whoLine(t, s, " · "))}</div>${t.parts.map(p => blocksHtml(parseBlocks(p))).join("")}</section>`).join("");
   const toHTML = (doc, s) => `<!doctype html>\n<html><head><meta charset="utf-8"><title>${esc(doc.title)}</title><style>${DOC_CSS}</style></head><body>${renderBody(doc, s)}</body></html>\n`;
-
-  // ---------- Markdown, text, JSON
   function toMarkdown(doc, s) {
     let out = "";
-    if (s.frontMatter) out += `---\ntitle: ${JSON.stringify(doc.title)}\ndate: ${doc.startedAt}\nsaved: ${doc.savedAt}\nsource: ${doc.incognito ? "claude.ai incognito" : "claude.ai"}\nmessages: ${doc.messages.length}\ntags: [claude]\n---\n\n`;
+    if (s.frontMatter) out += `---\ntitle: ${JSON.stringify(doc.title)}\ndate: ${doc.startedAt}\nsaved: ${doc.savedAt}\nincognito: ${!!doc.incognito}\nmessages: ${doc.messages.length}\ntags: [claude]\n---\n\n`;
     out += `# ${doc.title}\n\n_${metaLine(doc)}_\n`;
     for (const t of turns(doc)) out += `\n## ${whoLine(t, s, " · ")}\n\n${t.parts.join("\n\n")}\n`;
     return out;
   }
-  function toText(doc, s) {
-    let out = `${doc.title}\n${metaLine(doc)}\n`;
-    for (const t of turns(doc)) out += `\n${whoLine(t, s, " ")}:\n${t.parts.join("\n\n")}\n`;
-    return out;
-  }
-  const toJSON = doc => JSON.stringify({ title: doc.title, incognito: doc.incognito, started: doc.startedAt, saved: doc.savedAt, source: doc.source,
+  const toText = (doc, s) => `${doc.title}\n${metaLine(doc)}\n` + turns(doc).map(t => `\n${whoLine(t, s, " ")}:\n${t.parts.join("\n\n")}\n`).join("");
+  const toJSON = doc => JSON.stringify({ title: doc.title, incognito: !!doc.incognito, started: doc.startedAt, saved: doc.savedAt,
     messages: doc.messages.map(m => ({ role: m.role, text: m.md, ...(m.time ? { time: m.time } : {}) })) }, null, 2);
-
-  // ---------- Word (.docx), needs vendor/docx.js
-  async function toDocx(doc, s) {
-    const D = globalThis.docx;
-    if (!D || !D.Document) throw new Error("the Word library is missing (vendor/docx.js)");
-    const runs = toks => toks.flatMap(t => {
-      if (t.href && /^(https?:|mailto:)/i.test(t.href)) return [new D.ExternalHyperlink({ link: t.href, children: [new D.TextRun({ text: t.text, style: "Hyperlink" })] })];
-      return t.text.split("\n").map((p, k) => new D.TextRun({ text: p, bold: !!t.b, italics: !!t.i, strike: !!t.s, font: t.code ? "Courier New" : undefined, break: k ? 1 : undefined }));
-    });
-    const out = [];
-    const add = (blocks, level) => {
-      for (const b of blocks) {
-        if (b.t === "h") out.push(new D.Paragraph({ heading: D.HeadingLevel["HEADING_" + Math.min(b.level + 2, 6)], children: runs(inline(b.text)) }));
-        else if (b.t === "p") out.push(new D.Paragraph({ children: runs(inline(b.text)), spacing: { after: 120 }, indent: level ? { left: 360 * level } : undefined }));
-        else if (b.t === "code") for (const l of b.text.split("\n")) out.push(new D.Paragraph({ children: [new D.TextRun({ text: l || " ", font: "Courier New", size: 18 })], shading: { type: D.ShadingType.CLEAR, color: "auto", fill: "F2F2F2" } }));
-        else if (b.t === "quote") add(b.blocks, level + 1);
-        else if (b.t === "hr") out.push(new D.Paragraph({ children: [], border: { bottom: { style: D.BorderStyle.SINGLE, size: 6, color: "CCCCCC", space: 1 } } }));
-        else if (b.t === "list") b.items.forEach((item, n) => item.forEach((ib, k) => {
-          if (k === 0 && ib.t === "p") out.push(new D.Paragraph({ children: [new D.TextRun(b.ordered ? `${n + 1}. ` : "• "), ...runs(inline(ib.text))], indent: { left: 360 * (level + 1), hanging: 240 }, spacing: { after: 60 } }));
-          else add([ib], level + 1);
-        }));
-        else if (b.t === "table") {
-          const w = Math.max(...b.rows.map(r => r.length));
-          out.push(new D.Table({ rows: b.rows.map((r, i) => new D.TableRow({ children: Array.from({ length: w }, (_, c) => new D.TableCell({
-            children: [new D.Paragraph({ children: runs(inline(r[c] || "").map(t => (i ? t : { ...t, b: true }))) })] })) })) }));
-          out.push(new D.Paragraph({ children: [] }));
-        }
-      }
-    };
-    out.push(new D.Paragraph({ heading: D.HeadingLevel.TITLE, children: [new D.TextRun(doc.title)] }));
-    out.push(new D.Paragraph({ children: [new D.TextRun({ text: metaLine(doc), italics: true, color: "666666", size: 18 })], spacing: { after: 240 } }));
-    for (const t of turns(doc)) {
-      out.push(new D.Paragraph({ heading: D.HeadingLevel.HEADING_2, children: [new D.TextRun(whoLine(t, s, " · "))] }));
-      for (const p of t.parts) add(parseBlocks(p), 0);
-    }
-    return D.Packer.toBlob(new D.Document({ sections: [{ children: out }] }));
+  function toBase64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function render(fmt, doc, s) {
+    if (fmt === "docx") return { mime: MIME.docx, base64: toBase64(globalThis.CCS.toDocx(doc, s)) };
+    return { mime: MIME[fmt], text: { md: toMarkdown, html: toHTML, txt: toText, json: toJSON }[fmt](doc, s) };
   }
 
-  return { DEFAULTS, plainTitle, fileBase, toMarkdown, toHTML, toText, toJSON, toDocx, renderBody, DOC_CSS };
+  // Talks to a claude.ai tab; attaches the saver first if the tab doesn't have it yet.
+  async function tab(id, msg) {
+    try { return await chrome.tabs.sendMessage(id, msg); }
+    catch {
+      await chrome.scripting.executeScript({ target: { tabId: id }, files: ["shared.js", "content.js"] });
+      await new Promise(r => setTimeout(r, 500));
+      return chrome.tabs.sendMessage(id, msg);
+    }
+  }
+
+  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, related, sameChat, merge, hash,
+    parseBlocks, inline, isLink, turns, metaLine, whoLine, DOC_CSS, renderBody, toMarkdown, render, tab };
 })();
