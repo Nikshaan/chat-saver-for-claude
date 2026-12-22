@@ -63,11 +63,15 @@ globalThis.CCS = (() => {
   const same = (a, b) => a.role === b.role && (a.md === b.md || alike(flat(a), flat(b)));
   // A shorter version of the same text is a cut-off view, so the longer one stays.
   const longer = (old, m) => (old && old.md.length >= m.md.length && same(old, m) ? old : m);
+  // Which of these messages are in that chat.
+  function found(all, some) {
+    const a = all.map(m => [m.role, flat(m)]);
+    return some.filter(m => { const t = flat(m); return a.some(([r, u]) => r === m.role && (t === u || alike(t.slice(0, 600), u))); });
+  }
   // Most of these messages are in that chat, including a reply long enough to prove it.
   function covers(all, some) {
-    const a = all.map(m => [m.role, flat(m)]), s = some.map(m => [m.role, flat(m)]);
-    const found = s.filter(([role, t]) => a.some(([r, u]) => r === role && (t === u || alike(t.slice(0, 600), u))));
-    return found.length * 2 > s.length && found.some(([role, t]) => role === "assistant" && t.length >= 120);
+    const hits = found(all, some);
+    return hits.length * 2 > some.length && hits.some(m => m.role === "assistant" && flat(m).length >= 120);
   }
   // [prompt, reply] pairs, letters and digits only.
   const talk = msgs => msgs.reduce((t, m) => {
@@ -100,9 +104,9 @@ globalThis.CCS = (() => {
   // Where the visible messages start inside the saved ones, or null if nothing matches.
   function align(A, V) {
     const tail = Math.max(0, A.length - V.length), n = Math.min(A.length, V.length);
-    let same = 0;
-    while (same < n && like(A[same + tail], V[same])) same++;
-    if (same === n) return tail; // usual case, no full search needed
+    let head = 0;
+    while (head < n && like(A[head + tail], V[head])) head++;
+    if (head === n) return tail; // usual case, no full search needed
     let at = null, best = 0, net = 0;
     for (let d = 1 - V.length; d < A.length; d++) {
       let run = 0, long = 0, sum = 0;
@@ -273,6 +277,6 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
     }
   }
 
-  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, same, longer, covers, sameChat, sameTalk, merge, hash, tokens,
+  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, same, longer, found, covers, sameChat, sameTalk, merge, hash, tokens,
     parseBlocks, inline, isLink, turns, metaLine, whoLine, DOC_CSS, blocksHtml, renderBody, toMarkdown, render, tab };
 })();

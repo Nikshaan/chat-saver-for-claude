@@ -34,7 +34,7 @@
   }
   const newSession = (key, staleSig = "") => ({ key, conv: key && key !== "incognito" ? key : null, chatId: null, sid: crypto.randomUUID(), incognito: key === "incognito", acc: [],
     lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, draftAt: 0, draftTime: 0, startedAt: null,
-    fromPage: false, tokens: 0, notMine: new Set(), rows: new Map(), loaded: new Set(), total: 0, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", noteShown: false, error: "", count: 0, paused: false, saving: null, again: false });
+    fromPage: false, tokens: 0, notMine: new Set(), rows: new Map(), loaded: new Set(), total: 0, full: null, fullAt: 0, asked: 0, open: false, tip: "", waits: 0, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", noteShown: false, error: "", count: 0, paused: false, saving: null, again: false });
   let cur = newSession(null), org = null;
   const MEMO = "claude-chat-saver";  // this tab's chat; Chrome brings it back with a reopened tab
   let lastChat = null;
@@ -166,35 +166,47 @@
   }
 
   // ---------- building the document
-  // Claude keeps only the rows near the screen on the page. This gives the newest stretch with no unseen rows inside it.
+  const bare = m => ({ role: m.role, md: m.md });
+  // Claude keeps only the rows near the screen on the page. This takes the newest stretch with no unseen rows inside it and adds it to the last full copy, if there is one.
   function pageDoc(st) {
     const last = Math.max(0, ...st.loaded);
     let from = last;
     while (from > 0 && st.loaded.has(from)) from--;
-    const messages = st.acc.filter(m => !m.row || m.row > from).map(({ role, md }) => ({ role, md })), partial = from > 0 || last < st.total;
-    if (!messages.length) return null;
+    const seen = st.acc.filter(m => !m.row || m.row > from).map(bare), part = from > 0 || last < st.total, joined = part && !!st.full;
+    if (!seen.length) return null;
+    const messages = joined ? S.merge(st.full, seen) : seen, partial = part && !joined;
     st.startedAt ||= new Date().toISOString();
     return { convId: st.conv, incognito: st.incognito, title: partial ? "" : S.plainTitle((messages.find(m => m.role === "user") || messages[0]).md), startedAt: st.startedAt,
-      source: "page", partial, sid: st.sid, lastChat: st.incognito ? lastChat : null, messages };
+      source: joined ? "claude" : "page", partial, sid: st.sid, lastChat: st.incognito ? lastChat : null, messages };
   }
-  // The complete chat from Claude's own data. Incognito addresses have no ID, so recent IDs are tried and checked against the page.
+  // Incognito addresses have no ID, so a chat found by a recent ID needs strong proof. A regular chat has its ID in the address.
+  const isMine = (st, id, all, recent, page) => (st.key === "incognito" ? S.covers(all, recent) || (!usedIds.has(id) && S.sameTalk(all, page.messages, true)) : S.found(all, recent).length > 0);
+  // The complete chat from Claude's own data.
   async function fullDoc(st) {
-    const page = pageDoc(st), recent = st.acc.slice(-6);
+    const page = pageDoc(st), recent = st.acc.slice(-6), change = st.lastChange;
     if (!page) return null;
     const ids = (st.conv ? [st.conv] : [...new Set([...seenIds].reverse())].slice(0, 5)).filter(id => !st.notMine.has(id));
     for (const id of ids) {
       try {
         const api = await fetchChat(id), all = api.messages;
         if (!all.length || all.length * 2 < st.total) continue;
-        if (st.key === "incognito" && !S.covers(all, recent) && (usedIds.has(id) || !S.sameTalk(all, page.messages, true))) { st.conv = null; continue; }
+        if (!isMine(st, id, all, recent, page)) { if (st.key === "incognito") st.conv = null; continue; }
+        const tip = `${all.length}|${all.at(-1).md.length}`, open = all.at(-1).role === "user" || tip !== st.tip;
         const at = recent.findLastIndex(m => S.same(m, all.at(-1)));  // Claude's data can be a moment behind the page
-        if (at >= 0) all.push(...recent.slice(at + 1).map(({ role, md }) => ({ role, md })));
-        Object.assign(st, { conv: id, fromPage: false, tokens: S.tokens(all) });
+        if (at >= 0) all.push(...recent.slice(at + 1).map(bare));
+        Object.assign(st, { conv: id, fromPage: false, tokens: S.tokens(all), full: all, fullAt: change, tip, open });
         return { ...api, title: api.title || S.plainTitle((all.find(m => m.role === "user") || all[0]).md), incognito: st.incognito, sid: st.sid, lastChat: page.lastChat };
       } catch (e) { if (/\b40[34]\b/.test(String(e && e.message))) st.notMine.add(id); }
     }
-    st.fromPage = true;
+    st.fromPage = st.open = true;
     return page;
+  }
+  // The newest reply is off screen and may still be growing, so look again in a moment.
+  function lookAgain(st) {
+    const onScreen = !st.total || [...document.querySelectorAll(`[role="feed"] [aria-posinset="${st.total}"]`)].some(e => e.textContent.trim());
+    if (onScreen || !st.open || st.waits >= 60) return;
+    st.waits++;
+    st.lastChange = Date.now() + 10000;
   }
 
   // ---------- saving
@@ -226,6 +238,7 @@
       Object.assign(st, { where: r.where, name: r.name, format: fmt, count: r.count, note: r.note || "", error: "",
         lastSaved: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
       if (fmt === settings.autoFormat || !autoOn(st)) { st.savedChange = upTo; dropDraft(st); }
+      if (!quick) lookAgain(st);
       st.state = r.unchanged && prevState === "missing" ? "missing" : unsaved(st) ? "unsaved" : "saved";
       if (!manual) {
         if (r.note && !st.noteShown) { st.noteShown = true; toast(r.note, 7000); }
@@ -265,6 +278,10 @@
     const quiet = !document.querySelector('[data-is-streaming="true"]') && now - st.lastChange >= 4000;
     if (settings.autoMode === "reply" && quiet) save(st);
     if (settings.autoMode === "interval" && now - Math.max(st.lastSaveAt, st.firstChange) >= settings.autoEvery * 1000) save(st);
+    if (settings.autoMode !== "reply" && quiet && st.total && st.fullAt !== st.lastChange && now - st.asked >= 30000) {  // so a quick save while leaving has the whole chat
+      st.asked = now;
+      fullDoc(st).then(() => lookAgain(st)).catch(() => {});
+    }
   }
 
   // ---------- watching the page
@@ -284,6 +301,7 @@
       return true;
     }
     let changed = total !== st.total;
+    if (total < st.total) { st.full = null; st.asked = 0; }
     st.total = total;
     for (const r of [...st.loaded]) if (r > total) { st.loaded.delete(r); st.rows.delete(r); }
     for (const e of feed.querySelectorAll("[aria-posinset]")) if (e.textContent.trim()) st.loaded.add(numberOf(e, "aria-posinset"));
@@ -314,12 +332,12 @@
     }
     const gap = st.emptyPolls > 0;
     st.emptyPolls = 0;
-    const sig = nodes.length + "|" + nodes.map(n => n.textContent.length).join(",") + "|" + nodes[0].textContent.slice(0, 60);
+    const total = numberOf(nodes[0], "aria-setsize"), feed = nodes[0].closest('[role="feed"]') || document;
+    const sig = total + "|" + nodes.length + "|" + nodes.map(n => n.textContent.length).join(",") + "|" + nodes[0].textContent.slice(0, 60);
     if (st.staleSig && sig === st.staleSig) return;
     st.staleSig = "";
     if (sig !== st.lastSig) {
       const vis = nodes.map(n => ({ ...toMessage(n), row: numberOf(n, "aria-posinset") })).filter(m => m.md);
-      const total = numberOf(nodes[0], "aria-setsize"), feed = nodes[0].closest('[role="feed"]') || document;
       if ((gap || total < st.total) && st.acc.length && vis.length && !S.covers(st.acc, vis) && !S.sameTalk(st.acc, vis, true)) {
         switchTo(key);
         st = cur;
@@ -328,6 +346,7 @@
       }
       st.lastSig = sig;
       if (addVisible(st, vis, total, feed)) {
+        st.waits = 0;
         st.count = Math.max(st.count, st.acc.length);
         st.lastChange = Date.now();
         st.firstChange ||= st.lastChange;
