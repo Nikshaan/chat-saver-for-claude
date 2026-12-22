@@ -1,5 +1,5 @@
 const S = globalThis.CCS, DB = globalThis.CCSDB, $ = id => document.getElementById(id);
-let tabId = null;
+let tabId = null, lastNote = "";
 const ask = msg => S.tab(tabId, msg);
 const say = t => { $("msg").textContent = t || ""; $("msg").hidden = !t; };
 
@@ -9,7 +9,7 @@ async function show(s) {
   $("head").textContent = heads[s.state];
   $("sub").textContent = s.state === "error" ? s.error : s.state === "missing" ? "Save again to bring it back."
     : [s.incognito ? "Incognito chat" : "Regular chat", s.count ? `${s.count} messages` : "", s.tokens > 200 ? `about ${s.tokens < 1000 ? s.tokens : Math.round(s.tokens / 1000) + "k"} tokens` : "", s.name ? `${s.where}/${s.name}` : ""].filter(Boolean).join(" · ");
-  if (s.note) say(s.note);
+  if (s.note) { lastNote = s.note; say(s.note); } else if (lastNote) { lastNote = ""; say(""); }
   $("pause").hidden = !(s.auto || s.paused);
   $("pause").textContent = s.paused ? "Resume auto-save for this chat" : "Pause for this chat";
   const meta = s.chatId ? await DB.meta(s.chatId) : null, f = meta && meta.files[s.format];

@@ -1,6 +1,8 @@
 (async () => {
-  const { printJob: job } = await chrome.storage.session.get("printJob");
-  if (!job) { document.getElementById("doc").textContent = "Nothing to print. Press PDF in the extension again."; return; }
+  const key = location.hash.slice(1);
+  const job = key ? (await chrome.storage.session.get(key))[key] : null;
+  if (key) await chrome.storage.session.remove(key);
+  if (!job) { document.getElementById("doc").textContent = "Export the chat again."; return; }
   const style = document.createElement("style");
   style.textContent = CCS.DOC_CSS + "\n@media print{.noprint{display:none}}";
   document.head.appendChild(style);

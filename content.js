@@ -34,7 +34,7 @@
   }
   const newSession = (key, staleSig = "") => ({ key, conv: key && key !== "incognito" ? key : null, chatId: null, incognito: key === "incognito", acc: [],
     lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, startedAt: null,
-    noApi: false, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", error: "", count: 0, paused: false, saving: null, again: false });
+    noApi: false, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", noteShown: false, error: "", count: 0, paused: false, saving: null, again: false });
   let cur = newSession(null), org = null;
   const MEMO = "claude-chat-saver";  // this tab's chat; Chrome brings it back with a reopened tab
   let lastChat = null;
@@ -200,7 +200,8 @@
     return r;
   }
   async function doSave(st, { format, manual, quick }) {
-    const upTo = st.lastChange, fmt = format || settings.autoFormat;
+    const upTo = st.lastChange, fmt = format || settings.autoFormat, other = autoOn(st) && fmt !== settings.autoFormat;
+    const prevState = st.state;
     st.lastSaveAt = Date.now();
     try {
       const doc = quick ? pageDoc(st) : await fullDoc(st);
@@ -209,13 +210,18 @@
       if (r && r.chatId) { st.chatId = r.chatId; if (st === cur && st.incognito) remember(r.chatId); }
       if (!r || !r.ok) throw new Error((r && r.error) || "The save didn't finish.");
       if (fmt === "pdf") return r;
+      if (other) { st.note = r.note || ""; return r; }
       Object.assign(st, { where: r.where, name: r.name, format: fmt, count: r.count, note: r.note || "", error: "",
         lastSaved: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
       if (fmt === settings.autoFormat || !autoOn(st)) st.savedChange = upTo;
-      st.state = unsaved(st) ? "unsaved" : "saved";
-      if (!manual) firstToast(r.where);
+      st.state = r.unchanged && prevState === "missing" ? "missing" : unsaved(st) ? "unsaved" : "saved";
+      if (!manual) {
+        if (r.note && !st.noteShown) { st.noteShown = true; toast(r.note, 7000); }
+        else firstToast(r.where);
+      }
       return r;
     } catch (e) {
+      if (other) return { ok: false, error: String(e.message || e) };
       st.error = String(e.message || e);
       st.state = "error";
       return { ok: false, error: st.error };
@@ -372,7 +378,7 @@
   async function manualSave(format) {
     poll();
     const r = await save(cur, { manual: true, format });
-    toast(!r.ok ? r.error : format === "pdf" ? "Opening the print view" : `Saved to ${r.where}`);
+    toast(!r.ok ? r.error : format === "pdf" ? "Opening the print view" : `Saved to ${r.where}${r.note ? ". " + r.note : ""}`);
     return r;
   }
   function updateUi() {

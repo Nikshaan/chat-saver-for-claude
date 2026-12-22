@@ -102,7 +102,7 @@ async function saveChat({ doc, chatId, format, manual, fresh }) {
   const sig = S.hash(JSON.stringify(messages.map(m => [m.role, m.md]))), place = s.useFolder ? "folder" : "downloads";
   const old = meta && meta.files[fmt];
   const result = m => ({ ok: true, chatId: m.id, format: fmt, count: messages.length });
-  if (meta && !manual && old && old.sig === sig && old.place === place) return { ...result(meta), name: old.name, where: old.where };
+  if (meta && !manual && old && old.sig === sig && old.place === place) return { ...result(meta), name: old.name, where: old.where, unchanged: true };
 
   const title = doc.title || (meta && meta.title) || "Claude chat";
   const out = { title, incognito: !!doc.incognito, startedAt: (meta && meta.started) || doc.startedAt, savedAt: now, messages, tags: (meta && meta.tags) || [] };
@@ -113,11 +113,14 @@ async function saveChat({ doc, chatId, format, manual, fresh }) {
   if (s.keepCopies) await DB.putBody({ id: meta.id, messages }); else await DB.dropBody(meta.id);
 
   if (fmt === "pdf") {
-    await chrome.storage.session.set({ printJob: { doc: out, base: meta.base, settings: s } });
-    await chrome.tabs.create({ url: "print.html" });
+    const job = "print:" + crypto.randomUUID();
+    await chrome.storage.session.set({ [job]: { doc: out, base: meta.base, settings: s } });
+    await chrome.tabs.create({ url: `print.html#${job}` });
     return { ...result(meta), where: "a print view" };
   }
-  const w = await writeFile(`${meta.base}.${fmt}`, S.render(fmt, out, s), s, old);
+  let w;
+  try { w = await writeFile(`${meta.base}.${fmt}`, S.render(fmt, out, s), s, old); }
+  catch (e) { return { ok: false, chatId: meta.id, error: String((e && e.message) || e) }; }
   meta.files[fmt] = { ...w.file, where: w.where, sig };
   meta.last = fmt;
   await DB.putMeta(meta);

@@ -149,7 +149,7 @@ $("export").onclick = async () => {
   if (busy || !chosen()) return;
   const todo = rows.filter(r => picked.has(r.id)), format = $("fmt").value;
   busy = true;
-  let done = 0, same = 0, failed = 0, lastError = "";
+  let done = 0, same = 0, failed = 0, lastError = "", note = "";
   for (const r of todo) {
     say(`Exporting ${done + same + failed + 1} of ${todo.length}…`);
     try {
@@ -167,11 +167,12 @@ $("export").onclick = async () => {
       }
       const res = await tell({ type: "save", doc, chatId: r.meta && r.meta.id, format, manual: true });
       if (!res.ok) throw new Error(res.error);
+      if (res.note) note = res.note;
       done++;
     } catch (e) { failed++; lastError = e.message; }
   }
   busy = false;
   await show(mode);
-  say(`Exported ${done}.${same ? ` ${same} already up to date.` : ""}${failed ? ` ${failed} failed: ${lastError}` : ""}`);
+  say(`Exported ${done}.${same ? ` ${same} already up to date.` : ""}${failed ? ` ${failed} failed: ${lastError}` : ""}${note ? ` ${note}` : ""}`);
 };
 show(["saved", "claude", "marks", "prompts"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "saved");
