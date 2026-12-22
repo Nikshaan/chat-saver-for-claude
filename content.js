@@ -238,10 +238,10 @@
   }
 
   // ---------- watching the page
-  function switchTo(key) {
+  function switchTo(key, stale = cur.lastSig) {
     flush(cur);
     if (cur.conv) usedIds.add(cur.conv);
-    cur = newSession(key, cur.lastSig);
+    cur = newSession(key, stale);
     updateUi();
   }
   function poll() {
@@ -256,7 +256,7 @@
     const nodes = [...document.querySelectorAll(MSG)].filter(n => !n.parentElement || !n.parentElement.closest(MSG));
     if (!nodes.length) {
       st.staleSig = "";
-      if (st.acc.length) { flush(st); if (++st.emptyPolls >= 2) switchTo(key); }
+      if (st.acc.length) { flush(st); if (++st.emptyPolls >= 2) switchTo(key, ""); }
       return;
     }
     const gap = st.emptyPolls > 0;
