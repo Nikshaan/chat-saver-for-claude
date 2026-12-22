@@ -59,6 +59,26 @@ globalThis.CCS = (() => {
     for (let i = 0; i + part.length <= saved.length; i++) if (part.every((k, j) => like(k, saved[i + j]))) return true;
     return false;
   }
+  // Looser comparison for reopened chats: the same reply can carry extra labels on the page.
+  const flat = m => m.md.replace(/^(_Attached:|>).*$/gm, "").replace(/^`{3,}.*$/gm, "").replace(/\]\([^)]*\)/g, "]").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+  function alike(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const [s, l] = a.length < b.length ? [a, b] : [b, a];
+    if (s.length < 12) return false;
+    return l.includes(s.slice(0, 60)) || (s.length >= 60 && l.includes(s.slice(-40))) || (s.length >= 100 && l.includes(s.slice(40, 100)));
+  }
+  function sameTalk(saved, now, sameTab) {
+    const pick = (list, role) => list.filter(m => m.role === role).map(flat).filter(Boolean);
+    const su = pick(saved, "user"), nu = pick(now, "user");
+    const [few, many] = su.length <= nu.length ? [su, nu] : [nu, su];
+    if (!few.length) return false;
+    let run = false;
+    for (let i = 0; i + few.length <= many.length && !run; i++) run = few.every((t, k) => alike(t, many[i + k]));
+    if (!run) return false;
+    const replies = pick(saved, "assistant"), reply = pick(now, "assistant").some(t => replies.some(x => alike(t, x)));
+    return sameTab ? reply || few.length >= 2 : reply && (nu.length >= su.length || few.length >= 2);
+  }
   // Lines up what is visible now with what was seen before, so nothing is lost or repeated.
   function merge(acc, vis) {
     if (!acc.length) return vis.slice();
@@ -73,7 +93,7 @@ globalThis.CCS = (() => {
     if (at === null) return acc.concat(vis);
     const mid = vis.map((m, k) => {
       const old = acc[at + k];
-      return old && like(A[at + k], V[k]) && old.md.length >= m.md.length ? old : m;
+      return old && old.role === m.role && old.md.length >= m.md.length && (like(A[at + k], V[k]) || alike(flat(old), flat(m))) ? old : m;
     });
     return acc.slice(0, Math.max(0, at)).concat(mid, acc.slice(Math.max(0, at + vis.length)));
   }
@@ -227,6 +247,6 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
     }
   }
 
-  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, related, sameChat, merge, hash, tokens,
+  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, related, sameChat, sameTalk, merge, hash, tokens,
     parseBlocks, inline, isLink, turns, metaLine, whoLine, DOC_CSS, blocksHtml, renderBody, toMarkdown, render, tab };
 })();

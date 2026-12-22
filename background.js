@@ -70,7 +70,13 @@ async function findMeta(doc, chatId) {
   const byId = doc.convId && metas.find(m => m.convId === doc.convId && !!m.incognito === !!doc.incognito);
   if (byId && (!doc.incognito || S.related(byId.keys, keys))) return byId;
   if (!doc.incognito) return null;
-  return metas.filter(m => m.incognito).sort((a, b) => b.updated.localeCompare(a.updated)).find(m => S.sameChat(m.keys, keys)) || null;  // a restored tab
+  // A reopened incognito tab: try the chat this tab was saving first, then the most recent ones.
+  const list = metas.filter(m => m.incognito).sort((a, b) => (b.id === doc.lastChat) - (a.id === doc.lastChat) || b.updated.localeCompare(a.updated)).slice(0, 200);
+  for (const m of list) {
+    const body = await DB.body(m.id);
+    if (body ? S.sameTalk(body.messages, doc.messages, m.id === doc.lastChat) : S.sameChat(m.keys, keys)) return m;
+  }
+  return null;
 }
 async function newBase(doc, s, fmt) {
   const taken = new Set((await DB.metas()).map(m => m.base.toLowerCase()));
@@ -165,6 +171,10 @@ async function download(name, file, s, old) {
     return { where: `Downloads${sub ? "/" + sub : ""}`, file: { place: "downloads", name, dlId: id } };
   } finally { offscreen({ op: "revoke", url }).catch(() => {}); }
 }
+chrome.downloads.onChanged.addListener(async c => {  // Chrome noticed that a saved file was deleted
+  if (!c.exists) return;
+  for (const t of await chrome.tabs.query({ url: "https://claude.ai/*" })) chrome.tabs.sendMessage(t.id, { type: "recheck" }).catch(() => {});
+});
 async function fileState(meta, fmt) {
   const f = meta.files[fmt || meta.last];
   if (!f) return "none";

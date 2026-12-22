@@ -69,6 +69,7 @@ $("copy").onclick = async () => {
   }
   tabId = t.id;
   try { await show(await ask({ type: "status" })); } catch (e) { $("head").textContent = "Couldn't read this page"; $("sub").textContent = e.message; }
+  setInterval(() => ask({ type: "status" }).then(show).catch(() => {}), 2000);
   if (!s.showUsage) return;
   const u = await ask({ type: "usage" }).catch(() => null);
   if (!u || !u.ok || !u.items.length) return;

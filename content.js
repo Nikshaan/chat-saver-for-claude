@@ -36,6 +36,10 @@
     lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, startedAt: null,
     noApi: false, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", error: "", count: 0, paused: false, saving: null, again: false });
   let cur = newSession(null), org = null;
+  const MEMO = "claude-chat-saver";  // this tab's chat; Chrome brings it back with a reopened tab
+  let lastChat = null;
+  try { lastChat = sessionStorage.getItem(MEMO); } catch { /* matching by content still works */ }
+  const remember = id => { try { if (id) sessionStorage.setItem(MEMO, id); else sessionStorage.removeItem(MEMO); } catch { /* same */ } };
   const seenIds = [], usedIds = new Set();
   try {  // incognito addresses have no chat ID, but Claude's own requests do
     new PerformanceObserver(list => {
@@ -69,7 +73,7 @@
     if (n.nodeType === Node.TEXT_NODE) return n.textContent.replace(/\s+/g, " ");
     if (n.nodeType !== Node.ELEMENT_NODE) return "";
     const el = n, tag = el.tagName.toUpperCase(), id = el.getAttribute("data-testid");
-    if (SKIP_TAGS.has(tag) || SKIP_IDS.has(id) || el.getAttribute("aria-hidden") === "true") return "";
+    if (SKIP_TAGS.has(tag) || SKIP_IDS.has(id) || el.getAttribute("aria-hidden") === "true" || el.classList.contains("sr-only")) return "";
     if (id === "file-thumbnail") {
       const img = el.querySelector("img");
       const name = (el.getAttribute("title") || el.getAttribute("aria-label") || (img && img.alt) || el.textContent || "").replace(/\s+/g, " ").trim();
@@ -166,14 +170,14 @@
   function pageDoc(st) {
     if (!st.acc.length) return null;
     st.startedAt ||= new Date().toISOString();
-    return { convId: st.conv, incognito: st.incognito, title: S.plainTitle((st.acc.find(m => m.role === "user") || st.acc[0]).md), startedAt: st.startedAt, source: "page", messages: st.acc };
+    return { convId: st.conv, incognito: st.incognito, title: S.plainTitle((st.acc.find(m => m.role === "user") || st.acc[0]).md), startedAt: st.startedAt, source: "page", lastChat: st.incognito ? lastChat : null, messages: st.acc };
   }
   async function fullDoc(st) {
     const page = pageDoc(st);
     if (!page || !st.conv || st.noApi) return page;
     try {
       const api = await fetchChat(st.conv);
-      if (api.messages.length && S.related(page.messages.map(S.keyOf), api.messages.map(S.keyOf))) return { ...api, title: api.title || page.title, incognito: st.incognito };
+      if (api.messages.length && S.related(page.messages.map(S.keyOf), api.messages.map(S.keyOf))) return { ...api, title: api.title || page.title, incognito: st.incognito, lastChat: page.lastChat };
     } catch { if (st.incognito) st.noApi = true; }
     return page;
   }
@@ -199,7 +203,7 @@
       const doc = quick ? pageDoc(st) : await fullDoc(st);
       if (!doc) return { ok: false, error: "No messages on this page yet." };
       const r = await send({ type: "save", doc, chatId: st.chatId, format: fmt, manual: !!manual });
-      if (r && r.chatId) st.chatId = r.chatId;
+      if (r && r.chatId) { st.chatId = r.chatId; if (st === cur && st.incognito) remember(r.chatId); }
       if (!r || !r.ok) throw new Error((r && r.error) || "The save didn't finish.");
       if (fmt === "pdf") return r;
       Object.assign(st, { where: r.where, name: r.name, format: fmt, count: r.count, note: r.note || "", error: "",
@@ -227,6 +231,7 @@
   // ---------- watching the page
   function switchTo(key) {
     flush(cur);
+    if (cur.acc.length) { lastChat = null; remember(null); }  // that chat has ended
     if (cur.conv) usedIds.add(cur.conv);
     cur = newSession(key, cur.lastSig);
     updateUi();
@@ -275,7 +280,7 @@
   const timer = setInterval(() => {
     if (!alive()) { clearInterval(timer); if (host) host.remove(); return; }
     poll();
-    if (++ticks % 10 === 0 && !document.hidden) checkFile();
+    if (++ticks % 4 === 0 && !document.hidden) checkFile();
   }, 1500);
   addEventListener("pagehide", () => { if (alive() && ready(cur)) send({ type: "save", doc: pageDoc(cur), chatId: cur.chatId }).catch(() => {}); });
   document.addEventListener("visibilitychange", () => { if (alive() && document.hidden && settings.autoMode === "leave") flush(cur); });
@@ -338,6 +343,9 @@
     moveTo(p.x * (innerWidth - SIZE), p.y * (innerHeight - SIZE));
   }
   addEventListener("resize", () => placeDot());
+  const look = () => { if (alive() && !document.hidden) { poll(); checkFile(); setTimeout(() => checkFile(), 1500); } };
+  addEventListener("focus", look);
+  document.addEventListener("visibilitychange", look);
   function toast(text, ms = 3000) {
     ensureUi();
     if (!host) return;
@@ -416,6 +424,7 @@
     saveAs: async m => ({ ...(await manualSave(m.format)), status: status() }),
     pause: async () => { cur.paused = !cur.paused; updateUi(); return status(); },
     markdown: async () => { poll(); const d = await fullDoc(cur); return d ? { ok: true, text: S.toMarkdown({ ...d, savedAt: new Date().toISOString() }, { ...settings, frontMatter: false }) } : { ok: false, error: "No messages on this page yet." }; },
+    recheck: async () => { await checkFile(); return { ok: true }; },
     saveSelection, bookmark: async () => { await bookmark(); return { ok: true }; }, fork: m => fork(m.here),
     usage: async () => ({ ok: true, items: await usage() }),
     listChats: async m => ({ ok: true, items: await listChats(m.offset) }),
