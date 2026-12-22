@@ -1,34 +1,13 @@
 {
-    "manifest_version": 3,
-    "name": "Claude Chat Saver",
-    "version": "1.0.0",
-    "description": "Saves Claude incognito chats as Markdown in Downloads/Claude chats.",
-    "permissions": [
-        "downloads",
-        "downloads.ui",
-        "storage",
-        "scripting",
-        "activeTab"
-    ],
-    "host_permissions": [
-        "https://claude.ai/*"
-    ],
-    "background": {
-        "service_worker": "background.js"
-    },
-    "content_scripts": [
-        {
-            "matches": [
-                "https://claude.ai/*"
-            ],
-            "js": [
-                "content.js"
-            ],
-            "run_at": "document_start"
-        }
-    ],
-    "action": {
-        "default_popup": "popup.html",
-        "default_title": "Claude Chat Saver"
-    }
+  "manifest_version": 3,
+  "name": "Claude Chat Saver",
+  "version": "2.1.0",
+  "description": "Saves Claude incognito chats as Markdown and HTML, with exports to PDF, Word, text and JSON.",
+  "permissions": ["downloads", "downloads.ui", "downloads.open", "storage", "scripting", "activeTab", "contextMenus", "offscreen"],
+  "host_permissions": ["https://claude.ai/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{ "matches": ["https://claude.ai/*"], "js": ["shared.js", "content.js"], "run_at": "document_start" }],
+  "action": { "default_popup": "popup.html", "default_title": "Claude Chat Saver" },
+  "options_page": "options.html",
+  "commands": { "save-chat": { "suggested_key": { "default": "Ctrl+Shift+S" }, "description": "Save the current Claude chat" } }
 }

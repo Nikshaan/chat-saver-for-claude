@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Claude Chat Saver settings</title><link rel="stylesheet" href="ui.css"></head>
+<body class="page">
+  <h1>Claude Chat Saver</h1>
+  <div class="hint">Changes save as you make them. <span id="saved"></span></div>
+
+  <h2>Saving</h2>
+  <label><input type="checkbox" id="autoSave"> Save automatically</label>
+  <label><input type="checkbox" id="saveRegular"> Also auto-save regular chats</label>
+  <label><input type="checkbox" id="autoHtml"> Save an HTML copy next to the Markdown file</label>
+  <label><input type="checkbox" id="showDot"> Show the status dot on the page</label>
+
+  <h2>Content</h2>
+  <label><input type="checkbox" id="frontMatter"> Add front matter to Markdown (title, date, tags)</label>
+  <label><input type="checkbox" id="timestamps"> Show message times (when available)</label>
+  <label><input type="checkbox" id="includeThinking"> Include Claude's thinking (when available)</label>
+
+  <h2>File names</h2>
+  <input type="text" id="nameTemplate">
+  <div class="hint">Use {date}, {time} and {title}. Example: <span id="namePreview"></span></div>
+
+  <h2>Where files go</h2>
+  <div id="folderState"></div>
+  <p>
+    <button id="choose">Choose folder…</button>
+    <button id="reallow" hidden>Re-allow</button>
+    <button id="useDownloads" hidden>Use Downloads instead</button>
+  </p>
+  <label>Folder inside Downloads <input type="text" id="subfolder"></label>
+  <div class="hint">If Chrome forgets your chosen folder after a restart, files go to Downloads until you click Re-allow.
+    To avoid that, keep Downloads and link the folder elsewhere:<br>
+    <code>ln -s ~/Documents/Claude ~/Downloads/"Claude chats"</code></div>
+
+  <h2>Keyboard shortcut</h2>
+  <div>Ctrl+Shift+S saves the current chat. <button id="shortcuts">Change</button></div>
+
+  <script src="shared.js"></script><script src="folder.js"></script><script src="options.js"></script>
+</body></html>

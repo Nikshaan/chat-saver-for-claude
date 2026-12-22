@@ -1,44 +1,23 @@
 <!doctype html>
-<html>
-
-<head>
-    <meta charset="utf-8">
-    <style>
-        body {
-            font: 14px system-ui, sans-serif;
-            width: 290px;
-            margin: 12px;
-        }
-
-        button {
-            width: 100%;
-            padding: 8px;
-            margin: 10px 0;
-            font-size: 14px;
-        }
-
-        label {
-            display: block;
-            margin: 6px 0;
-        }
-
-        .muted {
-            color: #666;
-            font-size: 12px;
-            word-break: break-word;
-        }
-    </style>
-</head>
-
-<body>
-    <b>Claude Chat Saver</b>
-    <div id="status" class="muted">Checking…</div>
-    <button id="save">Save now</button>
-    <label><input type="checkbox" id="autoSave"> Save automatically</label>
-    <label><input type="checkbox" id="incognitoOnly"> Only incognito chats (auto-save)</label>
-    <label><input type="checkbox" id="includeThinking"> Include Claude's thinking (when available)</label>
-    <div class="muted">Files go to Downloads/Claude chats/</div>
-    <script src="popup.js"></script>
-</body>
-
-</html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head>
+<body class="popup">
+  <div class="title">Claude Chat Saver</div>
+  <div class="status">
+    <span id="dot" class="sdot" data-s="none"></span>
+    <div><div id="line1">Checking…</div><div id="line2" class="muted"></div></div>
+  </div>
+  <button id="save" class="primary">Save now</button>
+  <div class="row">
+    <select id="format">
+      <option value="md">Markdown</option><option value="html">HTML</option><option value="pdf">PDF</option>
+      <option value="docx">Word (.docx)</option><option value="txt">Plain text</option><option value="json">JSON</option>
+    </select>
+    <button id="export">Export</button>
+  </div>
+  <div class="links">
+    <a href="#" id="openFile">Open file</a><a href="#" id="showFolder">Show folder</a>
+    <a href="#" id="settings">Settings</a><a href="#" id="diag">Copy diagnostics</a>
+  </div>
+  <p id="note" class="note" hidden></p>
+  <script src="shared.js"></script><script src="folder.js"></script><script src="popup.js"></script>
+</body></html>
