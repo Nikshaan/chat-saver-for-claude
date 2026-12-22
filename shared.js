@@ -60,6 +60,15 @@ globalThis.CCS = (() => {
     const parts = s.match(/.{1,24}/gsu);
     return parts.filter(p => l.includes(p)).length * 2 > parts.length;
   }
+  const same = (a, b) => a.role === b.role && (a.md === b.md || alike(flat(a), flat(b)));
+  // A shorter version of the same text is a cut-off view, so the longer one stays.
+  const longer = (old, m) => (old && old.md.length >= m.md.length && same(old, m) ? old : m);
+  // Most of these messages are in that chat, including a reply long enough to prove it.
+  function covers(all, some) {
+    const a = all.map(m => [m.role, flat(m)]), s = some.map(m => [m.role, flat(m)]);
+    const found = s.filter(([role, t]) => a.some(([r, u]) => r === role && (t === u || alike(t.slice(0, 600), u))));
+    return found.length * 2 > s.length && found.some(([role, t]) => role === "assistant" && t.length >= 120);
+  }
   // [prompt, reply] pairs, letters and digits only.
   const talk = msgs => msgs.reduce((t, m) => {
     if (m.role === "user") t.push([flat(m), ""]);
@@ -105,14 +114,11 @@ globalThis.CCS = (() => {
     }
     return at;
   }
-  // A shorter version of the same text is a cut-off view, so the longer one stays. Known limit: a prompt edited down to a shorter version also keeps its old text.
+  // Known limit: a prompt edited down to a shorter version also keeps its old text.
   function merge(acc, vis) {
     const at = align(acc.map(keyOf), vis.map(keyOf));
     if (at === null) return acc.concat(vis);
-    const kept = vis.map((m, i) => {
-      const old = acc[i + at];
-      return old && old.role === m.role && old.md.length >= m.md.length && (old.md === m.md || alike(flat(old), flat(m))) ? old : m;
-    });
+    const kept = vis.map((m, i) => longer(acc[i + at], m));
     return [...acc.slice(0, Math.max(0, at)), ...kept, ...acc.slice(at + vis.length)];
   }
   function hash(str) {
@@ -267,6 +273,6 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
     }
   }
 
-  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, sameChat, sameTalk, merge, hash, tokens,
+  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, same, longer, covers, sameChat, sameTalk, merge, hash, tokens,
     parseBlocks, inline, isLink, turns, metaLine, whoLine, DOC_CSS, blocksHtml, renderBody, toMarkdown, render, tab };
 })();

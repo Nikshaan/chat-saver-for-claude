@@ -8,7 +8,7 @@
   const send = async msg => chrome.runtime.sendMessage(msg);
 
   const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-  const RE_ORG = new RegExp(`/api/organizations/(${UUID})`, "i"), RE_CONV = new RegExp(`/chat_conversations/(${UUID})/`, "i"), RE_ID = new RegExp(UUID, "i");
+  const RE_ORG = new RegExp(`/api/organizations/(${UUID})`, "i"), RE_CONV = new RegExp(`/chat_conversations/(${UUID})(?=[/?]|$)`, "i"), RE_ID = new RegExp(UUID, "i");
   const MSG = '[data-testid="user-message"], [data-testid="assistant-message"]';
   const SKIP_IDS = new Set(["message-actions", "user-message-actions", "action-bar-copy", "action-bar-read-aloud", "action-bar-retry", "user-message-edit",
     "user-message-retry", "code-block-copy", "TurnStatus", "failed-send-status-region", "activity-panel", "kind-row-pile-item"]);
@@ -34,7 +34,7 @@
   }
   const newSession = (key, staleSig = "") => ({ key, conv: key && key !== "incognito" ? key : null, chatId: null, sid: crypto.randomUUID(), incognito: key === "incognito", acc: [],
     lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, draftAt: 0, draftTime: 0, startedAt: null,
-    noApi: false, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", noteShown: false, error: "", count: 0, paused: false, saving: null, again: false });
+    fromPage: false, tokens: 0, notMine: new Set(), rows: new Map(), loaded: new Set(), total: 0, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", noteShown: false, error: "", count: 0, paused: false, saving: null, again: false });
   let cur = newSession(null), org = null;
   const MEMO = "claude-chat-saver";  // this tab's chat; Chrome brings it back with a reopened tab
   let lastChat = null;
@@ -135,9 +135,8 @@
   async function fetchChat(id) {
     const data = await getJson(`${await orgPath()}/chat_conversations/${id}?tree=True&rendering_mode=messages&render_all_tools=true`);
     const all = data.chat_messages || [], byId = new Map(all.map(m => [m.uuid, m]));
-    let path = [], m = byId.get(data.current_leaf_message_uuid), guard = 0;
+    let path = [], m = byId.get(data.current_leaf_message_uuid) || all.at(-1), guard = 0;
     while (m && guard++ < 10000) { path.unshift(m); m = byId.get(m.parent_message_uuid); }
-    if (!path.length) path = all;
     const messages = path.map(x => ({ role: x.sender === "human" ? "user" : "assistant", md: apiText(x), time: x.created_at })).filter(x => x.md);
     return { convId: id, title: data.name || "", startedAt: data.created_at || new Date().toISOString(), remoteUpdated: data.updated_at, source: "claude", messages };
   }
@@ -167,21 +166,34 @@
   }
 
   // ---------- building the document
+  // Claude keeps only the rows near the screen on the page. This gives the newest stretch with no unseen rows inside it.
   function pageDoc(st) {
-    if (!st.acc.length) return null;
+    const last = Math.max(0, ...st.loaded);
+    let from = last;
+    while (from > 0 && st.loaded.has(from)) from--;
+    const messages = st.acc.filter(m => !m.row || m.row > from).map(({ role, md }) => ({ role, md })), partial = from > 0 || last < st.total;
+    if (!messages.length) return null;
     st.startedAt ||= new Date().toISOString();
-    return { convId: st.conv, incognito: st.incognito, title: S.plainTitle((st.acc.find(m => m.role === "user") || st.acc[0]).md), startedAt: st.startedAt, source: "page", sid: st.sid, lastChat: st.incognito ? lastChat : null, messages: st.acc };
+    return { convId: st.conv, incognito: st.incognito, title: partial ? "" : S.plainTitle((messages.find(m => m.role === "user") || messages[0]).md), startedAt: st.startedAt,
+      source: "page", partial, sid: st.sid, lastChat: st.incognito ? lastChat : null, messages };
   }
+  // The complete chat from Claude's own data. Incognito addresses have no ID, so recent IDs are tried and checked against the page.
   async function fullDoc(st) {
-    const page = pageDoc(st);
-    if (!page || !st.conv || st.noApi) return page;
-    try {
-      const api = await fetchChat(st.conv);
-      if (api.messages.length) {
-        if (S.sameTalk(api.messages, st.acc, true)) return { ...api, title: api.title || page.title, incognito: st.incognito, sid: page.sid, lastChat: page.lastChat };
-        if (st.incognito) st.noApi = true;
-      }
-    } catch (e) { if (st.incognito && /\b40[34]\b/.test(String(e && e.message))) st.noApi = true; }
+    const page = pageDoc(st), recent = st.acc.slice(-6);
+    if (!page) return null;
+    const ids = (st.conv ? [st.conv] : [...new Set([...seenIds].reverse())].slice(0, 5)).filter(id => !st.notMine.has(id));
+    for (const id of ids) {
+      try {
+        const api = await fetchChat(id), all = api.messages;
+        if (!all.length || all.length * 2 < st.total) continue;
+        if (st.key === "incognito" && !S.covers(all, recent) && (usedIds.has(id) || !S.sameTalk(all, page.messages, true))) { st.conv = null; continue; }
+        const at = recent.findLastIndex(m => S.same(m, all.at(-1)));  // Claude's data can be a moment behind the page
+        if (at >= 0) all.push(...recent.slice(at + 1).map(({ role, md }) => ({ role, md })));
+        Object.assign(st, { conv: id, fromPage: false, tokens: S.tokens(all) });
+        return { ...api, title: api.title || S.plainTitle((all.find(m => m.role === "user") || all[0]).md), incognito: st.incognito, sid: st.sid, lastChat: page.lastChat };
+      } catch (e) { if (/\b40[34]\b/.test(String(e && e.message))) st.notMine.add(id); }
+    }
+    st.fromPage = true;
     return page;
   }
 
@@ -237,10 +249,12 @@
   }
   function keepDraft(st) {
     if (st.draftAt === st.lastChange || Date.now() - st.draftTime < 10000) return;
+    const doc = pageDoc(st);
+    if (!doc) return;
     st.draftAt = st.lastChange;
     st.draftTime = Date.now();
     if (st.incognito && !st.chatId && !lastChat) remember(st.sid);
-    chrome.storage.local.set({ [DRAFT + st.sid]: { doc: pageDoc(st), chatId: st.chatId } }).catch(() => {});
+    chrome.storage.local.set({ [DRAFT + st.sid]: { doc, chatId: st.chatId } }).catch(() => {});
   }
   function maybeAutoSave(st) {
     if (!autoOn(st)) dropDraft(st);
@@ -260,6 +274,30 @@
     cur = newSession(key, stale);
     updateUi();
   }
+  const numberOf = (n, name) => { const row = n.closest(`[${name}]`); return row ? Number(row.getAttribute(name)) || 0 : 0; };
+  // Adds the visible messages to what this page has shown. True only if the chat changed, not just the part on screen.
+  function addVisible(st, vis, total, feed) {
+    if (!total || vis.some(m => !m.row)) {  // no row numbers: the whole chat is on the page
+      const merged = S.merge(st.acc, vis);
+      if (JSON.stringify(merged) === JSON.stringify(st.acc)) return false;
+      st.acc = merged;
+      return true;
+    }
+    let changed = total !== st.total;
+    st.total = total;
+    for (const r of [...st.loaded]) if (r > total) { st.loaded.delete(r); st.rows.delete(r); }
+    for (const e of feed.querySelectorAll("[aria-posinset]")) if (e.textContent.trim()) st.loaded.add(numberOf(e, "aria-posinset"));
+    const now = new Map();
+    for (const m of vis) now.set(m.row, [...(now.get(m.row) || []), m]);
+    for (const [row, list] of now) {
+      const old = st.rows.get(row), kept = list.map((m, i) => S.longer(old && old[i], m)), newest = row > total - 2;
+      if (!old) changed ||= newest || st.fromPage;
+      else if (kept.some((m, i) => !old[i] || (m.md !== old[i].md && (newest || !S.same(m, old[i]))))) changed = true;
+      st.rows.set(row, kept);
+    }
+    st.acc = [...st.rows.keys()].sort((a, b) => a - b).flatMap(r => st.rows.get(r));
+    return changed;
+  }
   function poll() {
     const key = pageKey();
     if (key !== cur.key) {
@@ -267,7 +305,6 @@
       else switchTo(key);
     }
     let st = cur;
-    if (st.key === "incognito" && !st.conv) st.conv = seenIds.filter(id => !usedIds.has(id)).pop() || null;
     if (Date.now() < st.settleAt) return;
     const nodes = [...document.querySelectorAll(MSG)].filter(n => !n.parentElement || !n.parentElement.closest(MSG));
     if (!nodes.length) {
@@ -281,18 +318,17 @@
     if (st.staleSig && sig === st.staleSig) return;
     st.staleSig = "";
     if (sig !== st.lastSig) {
-      const vis = nodes.map(toMessage).filter(m => m.md);
-      if (gap && st.acc.length && vis.length && !S.sameTalk(st.acc, vis, true)) {
+      const vis = nodes.map(n => ({ ...toMessage(n), row: numberOf(n, "aria-posinset") })).filter(m => m.md);
+      const total = numberOf(nodes[0], "aria-setsize"), feed = nodes[0].closest('[role="feed"]') || document;
+      if ((gap || total < st.total) && st.acc.length && vis.length && !S.covers(st.acc, vis) && !S.sameTalk(st.acc, vis, true)) {
         switchTo(key);
         st = cur;
         st.settleAt = 0;
         st.staleSig = "";
       }
       st.lastSig = sig;
-      const merged = S.merge(st.acc, vis);
-      if (JSON.stringify(merged) !== JSON.stringify(st.acc)) {
-        st.acc = merged;
-        st.count = Math.max(st.count, merged.length);
+      if (addVisible(st, vis, total, feed)) {
+        st.count = Math.max(st.count, st.acc.length);
         st.lastChange = Date.now();
         st.firstChange ||= st.lastChange;
         if (st.state !== "error") st.state = "unsaved";
@@ -318,8 +354,10 @@
     if (!alive()) return;
     poll();
     if (!ready(cur)) return;
+    const doc = pageDoc(cur);
+    if (!doc) return;
     if (cur.incognito && !cur.chatId && !lastChat) remember(cur.sid);  // the page closes before the save can answer
-    const job = { doc: pageDoc(cur), chatId: cur.chatId };
+    const job = { doc, chatId: cur.chatId };
     chrome.storage.local.set({ ["pending:" + crypto.randomUUID()]: job }).catch(() => {});  // kept even if the worker is asleep
     send({ type: "save", ...job }).catch(() => {});
   });
@@ -459,7 +497,7 @@
     return send({ type: "fork", text, incognito: cur.incognito });
   }
   const status = () => ({ state: cur.acc.length ? cur.state : "none", incognito: cur.incognito, count: cur.count, lastSaved: cur.lastSaved, where: cur.where, name: cur.name,
-    note: cur.note, error: cur.error, paused: cur.paused, auto: autoOn(cur), chatId: cur.chatId, format: cur.format, tokens: S.tokens(cur.acc) });
+    note: cur.note, error: cur.error, paused: cur.paused, auto: autoOn(cur), chatId: cur.chatId, format: cur.format, tokens: Math.max(cur.tokens, S.tokens(cur.acc)) });
   const actions = {
     status: async () => { poll(); await checkFile(); return status(); },
     saveAs: async m => ({ ...(await manualSave(m.format)), status: status() }),

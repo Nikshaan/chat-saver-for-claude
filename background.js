@@ -96,7 +96,7 @@ async function findMeta(doc, chatId) {
   const list = metas.filter(m => m.incognito).sort((a, b) => near(b) - near(a) || b.updated.localeCompare(a.updated)).slice(0, 200);
   for (const m of list) {
     const body = await DB.body(m.id);
-    if (body ? S.sameTalk(body.messages, doc.messages, near(m)) : S.sameChat(m.keys, keys, near(m))) return m;
+    if (body ? S.sameTalk(body.messages, doc.messages, near(m)) || (near(m) && (S.covers(body.messages, doc.messages.slice(-6)) || S.covers(doc.messages, body.messages.slice(-6)))) : S.sameChat(m.keys, keys, near(m))) return m;
   }
   return null;
 }
@@ -124,11 +124,12 @@ async function saveChat({ doc, chatId, format, manual, fresh }) {
   const result = m => ({ ok: true, chatId: m.id, format: fmt, count: messages.length });
   if (meta && !manual && old && old.sig === sig && old.place === place) return { ...result(meta), name: old.name, where: old.where, unchanged: true };
 
+  const partial = doc.source === "copy" ? !!(meta && meta.partial) : !!doc.partial && (!meta || !!meta.partial);
   const title = doc.title || (meta && meta.title) || "Claude chat";
   const out = { title, incognito: !!doc.incognito, startedAt: (meta && meta.started) || doc.startedAt, savedAt: now, messages, tags: (meta && meta.tags) || [] };
   meta = { files: {}, ...(meta || { id: doc.sid || crypto.randomUUID(), base: await newBase({ ...doc, title }, s, fmt), started: doc.startedAt }),
     convId: doc.convId || (meta && meta.convId) || null, title, incognito: !!doc.incognito, updated: now,
-    remoteUpdated: doc.remoteUpdated || (meta && meta.remoteUpdated) || null, keys: messages.map(S.keyOf), count: messages.length };
+    remoteUpdated: doc.remoteUpdated || (meta && meta.remoteUpdated) || null, keys: messages.map(S.keyOf), count: messages.length, partial };
   await DB.putMeta(meta);  // the inside copy is safe before the file is written
   if (s.keepCopies) await DB.putBody({ id: meta.id, messages }); else await DB.dropBody(meta.id);
 
@@ -144,7 +145,7 @@ async function saveChat({ doc, chatId, format, manual, fresh }) {
   meta.files[fmt] = { ...w.file, where: w.where, sig };
   meta.last = fmt;
   await DB.putMeta(meta);
-  return { ...result(meta), name: w.file.name, where: w.where, note: w.note };
+  return { ...result(meta), name: w.file.name, where: w.where, note: w.note || (partial ? "Only part of this chat could be saved. Scroll slowly through it, then save again." : "") };
 }
 
 // ---------- writing
