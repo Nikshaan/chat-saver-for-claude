@@ -303,7 +303,9 @@
     poll();
     if (!ready(cur)) return;
     if (cur.incognito && !cur.chatId && !lastChat) remember(cur.sid);  // the page closes before the save can answer
-    send({ type: "save", doc: pageDoc(cur), chatId: cur.chatId }).catch(() => {});
+    const job = { doc: pageDoc(cur), chatId: cur.chatId };
+    chrome.storage.local.set({ ["pending:" + crypto.randomUUID()]: job }).catch(() => {});  // kept even if the worker is asleep or Chrome is quitting
+    send({ type: "save", ...job }).catch(() => {});
   });
   document.addEventListener("visibilitychange", () => { if (alive() && document.hidden && settings.autoMode === "leave") { poll(); flush(cur); } });
   document.addEventListener("pointerdown", e => {  // save before the incognito "x" closes the chat

@@ -16,6 +16,7 @@ async function attachOpenTabs() {
   const { attached } = await chrome.storage.session.get("attached");
   if (attached) return;
   await chrome.storage.session.set({ attached: true });
+  savePending().catch(() => {});
   for (const t of await chrome.tabs.query({ url: "https://claude.ai/*" })) S.tab(t.id, { type: "status" }).catch(() => {});
 }
 attachOpenTabs().catch(() => {});
@@ -28,6 +29,19 @@ chrome.commands.onCommand.addListener(async cmd => {
 // ---------- messages
 let queue = Promise.resolve();
 const inLine = fn => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
+// Chats handed over as their page closed. A chat that was already saved is recognised and not written twice.
+const PENDING = "pending:";
+const savePending = () => inLine(async () => {
+  for (const [key, job] of Object.entries(await chrome.storage.local.get(null))) {
+    if (!key.startsWith(PENDING)) continue;
+    const r = await saveChat(job).catch(() => null);
+    if (r && r.ok) await chrome.storage.local.remove(key);
+  }
+});
+chrome.runtime.onStartup.addListener(() => { savePending().catch(() => {}); });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && Object.entries(changes).some(([k, c]) => k.startsWith(PENDING) && c.newValue)) savePending().catch(() => {});
+});
 const handlers = {
   save: m => inLine(() => saveChat(m)),
   exists: async m => { const meta = await DB.meta(m.chatId); return { state: meta ? await fileState(meta, m.format) : "none" }; },
