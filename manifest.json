@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Claude Chat Saver",
-  "version": "4.3.3",
+  "version": "4.3.4",
   "description": "Auto-saves Claude incognito chats to your computer, one file per chat. Exports to Markdown, PDF, Word, HTML, text and JSON.",
   "minimum_chrome_version": "116",
   "icons": {

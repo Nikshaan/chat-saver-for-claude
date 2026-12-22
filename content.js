@@ -33,7 +33,7 @@
     return m ? m[0].toLowerCase() : null;
   }
   const newSession = (key, staleSig = "") => ({ key, conv: key && key !== "incognito" ? key : null, chatId: null, sid: crypto.randomUUID(), incognito: key === "incognito", acc: [],
-    lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, startedAt: null,
+    lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, draftAt: 0, draftTime: 0, startedAt: null,
     noApi: false, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", noteShown: false, error: "", count: 0, paused: false, saving: null, again: false });
   let cur = newSession(null), org = null;
   const MEMO = "claude-chat-saver";  // this tab's chat; Chrome brings it back with a reopened tab
@@ -213,7 +213,7 @@
       if (other) { st.note = r.note || ""; return r; }
       Object.assign(st, { where: r.where, name: r.name, format: fmt, count: r.count, note: r.note || "", error: "",
         lastSaved: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
-      if (fmt === settings.autoFormat || !autoOn(st)) st.savedChange = upTo;
+      if (fmt === settings.autoFormat || !autoOn(st)) { st.savedChange = upTo; dropDraft(st); }
       st.state = r.unchanged && prevState === "missing" ? "missing" : unsaved(st) ? "unsaved" : "saved";
       if (!manual) {
         if (r.note && !st.noteShown) { st.noteShown = true; toast(r.note, 7000); }
@@ -228,8 +228,24 @@
     } finally { if (st === cur) updateUi(); }
   }
   function flush(st) { if (ready(st)) save(st, { quick: true }); }
+  // A spare copy of unsaved text, in case Chrome quits without warning.
+  const DRAFT = "draft:";
+  function dropDraft(st) {
+    if (!st.draftAt) return;
+    st.draftAt = 0;
+    chrome.storage.local.remove(DRAFT + st.sid).catch(() => {});
+  }
+  function keepDraft(st) {
+    if (st.draftAt === st.lastChange || Date.now() - st.draftTime < 10000) return;
+    st.draftAt = st.lastChange;
+    st.draftTime = Date.now();
+    if (st.incognito && !st.chatId && !lastChat) remember(st.sid);
+    chrome.storage.local.set({ [DRAFT + st.sid]: { doc: pageDoc(st), chatId: st.chatId } }).catch(() => {});
+  }
   function maybeAutoSave(st) {
+    if (!autoOn(st)) dropDraft(st);
     if (!ready(st) || st.saving) return;
+    keepDraft(st);
     const now = Date.now();
     if (st.state === "error" && now - st.lastSaveAt < 30000) return;
     const quiet = !document.querySelector('[data-is-streaming="true"]') && now - st.lastChange >= 4000;
@@ -304,7 +320,7 @@
     if (!ready(cur)) return;
     if (cur.incognito && !cur.chatId && !lastChat) remember(cur.sid);  // the page closes before the save can answer
     const job = { doc: pageDoc(cur), chatId: cur.chatId };
-    chrome.storage.local.set({ ["pending:" + crypto.randomUUID()]: job }).catch(() => {});  // kept even if the worker is asleep or Chrome is quitting
+    chrome.storage.local.set({ ["pending:" + crypto.randomUUID()]: job }).catch(() => {});  // kept even if the worker is asleep
     send({ type: "save", ...job }).catch(() => {});
   });
   document.addEventListener("visibilitychange", () => { if (alive() && document.hidden && settings.autoMode === "leave") { poll(); flush(cur); } });
