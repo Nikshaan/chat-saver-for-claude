@@ -5,7 +5,7 @@
   const alive = () => { try { return !!rt.id; } catch { return false; } };
   if (window.__ccs3 && window.__ccs3.alive()) return;
   window.__ccs3 = { alive, toast: (t, ms) => toast(t, ms) };
-  const send = msg => chrome.runtime.sendMessage(msg);
+  const send = async msg => chrome.runtime.sendMessage(msg);
 
   const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
   const RE_ORG = new RegExp(`/api/organizations/(${UUID})`, "i"), RE_CONV = new RegExp(`/chat_conversations/(${UUID})/`, "i"), RE_ID = new RegExp(UUID, "i");
@@ -177,8 +177,11 @@
     if (!page || !st.conv || st.noApi) return page;
     try {
       const api = await fetchChat(st.conv);
-      if (api.messages.length && S.sameTalk(api.messages, st.acc, true)) return { ...api, title: api.title || page.title, incognito: st.incognito, lastChat: page.lastChat };
-    } catch { if (st.incognito) st.noApi = true; }
+      if (api.messages.length) {
+        if (S.sameTalk(api.messages, st.acc, true)) return { ...api, title: api.title || page.title, incognito: st.incognito, lastChat: page.lastChat };
+        if (st.incognito) st.noApi = true;
+      }
+    } catch (e) { if (st.incognito && /\b40[34]\b/.test(String(e && e.message))) st.noApi = true; }
     return page;
   }
 
@@ -193,7 +196,7 @@
     st.saving = job;
     const r = await job;
     st.saving = null;
-    if (st.again) { st.again = false; if (ready(st)) save(st, { quick: true }); }
+    if (st.again) { st.again = false; if (ready(st)) save(st); }
     return r;
   }
   async function doSave(st, { format, manual, quick }) {
@@ -231,7 +234,6 @@
   // ---------- watching the page
   function switchTo(key) {
     flush(cur);
-    if (cur.acc.length) { lastChat = null; remember(null); }  // that chat has ended
     if (cur.conv) usedIds.add(cur.conv);
     cur = newSession(key, cur.lastSig);
     updateUi();
@@ -242,7 +244,7 @@
       if (!cur.key && key && key !== "incognito" && cur.acc.length) { cur.key = key; cur.conv = key; }  // a new chat just got its ID
       else switchTo(key);
     }
-    const st = cur;
+    let st = cur;
     if (st.key === "incognito" && !st.conv) st.conv = seenIds.filter(id => !usedIds.has(id)).pop() || null;
     if (Date.now() < st.settleAt) return;
     const nodes = [...document.querySelectorAll(MSG)].filter(n => !n.parentElement || !n.parentElement.closest(MSG));
@@ -251,13 +253,21 @@
       if (st.acc.length) { flush(st); if (++st.emptyPolls >= 2) switchTo(key); }
       return;
     }
+    const gap = st.emptyPolls > 0;
     st.emptyPolls = 0;
     const sig = nodes.length + "|" + nodes.map(n => n.textContent.length).join(",") + "|" + nodes[0].textContent.slice(0, 60);
     if (st.staleSig && sig === st.staleSig) return;
     st.staleSig = "";
     if (sig !== st.lastSig) {
+      const vis = nodes.map(toMessage).filter(m => m.md);
+      if (gap && st.acc.length && vis.length && !S.sameTalk(st.acc, vis, true)) {
+        switchTo(key);
+        st = cur;
+        st.settleAt = 0;
+        st.staleSig = "";
+      }
       st.lastSig = sig;
-      const merged = S.merge(st.acc, nodes.map(toMessage).filter(m => m.md));
+      const merged = S.merge(st.acc, vis);
       if (JSON.stringify(merged) !== JSON.stringify(st.acc)) {
         st.acc = merged;
         st.count = Math.max(st.count, merged.length);
@@ -270,7 +280,7 @@
     maybeAutoSave(st);
   }
   async function checkFile(st = cur) {
-    if (!st.chatId || !["saved", "missing"].includes(st.state)) return;
+    if (!alive() || !st.chatId || !["saved", "missing"].includes(st.state)) return;
     const r = await send({ type: "exists", chatId: st.chatId, format: st.format }).catch(() => null);
     if (!r || !["saved", "missing"].includes(st.state)) return;
     const next = r.state === "missing" ? "missing" : "saved";
@@ -282,8 +292,8 @@
     poll();
     if (++ticks % 4 === 0 && !document.hidden) checkFile();
   }, 1500);
-  addEventListener("pagehide", () => { if (alive() && ready(cur)) send({ type: "save", doc: pageDoc(cur), chatId: cur.chatId }).catch(() => {}); });
-  document.addEventListener("visibilitychange", () => { if (alive() && document.hidden && settings.autoMode === "leave") flush(cur); });
+  addEventListener("pagehide", () => { if (!alive()) return; poll(); if (ready(cur)) send({ type: "save", doc: pageDoc(cur), chatId: cur.chatId }).catch(() => {}); });
+  document.addEventListener("visibilitychange", () => { if (alive() && document.hidden && settings.autoMode === "leave") { poll(); flush(cur); } });
   document.addEventListener("pointerdown", e => {  // save before the incognito "x" closes the chat
     if (!alive() || !e.target.closest || !e.target.closest('[data-testid="chat-header"] button, [data-testid="chat-header"] a')) return;
     poll();
@@ -342,7 +352,7 @@
     const p = settings.dotPos || { x: 0.99, y: 0.98 };
     moveTo(p.x * (innerWidth - SIZE), p.y * (innerHeight - SIZE));
   }
-  addEventListener("resize", () => placeDot());
+  addEventListener("resize", () => { if (alive()) placeDot(); });
   const look = () => { if (alive() && !document.hidden) { poll(); checkFile(); setTimeout(() => checkFile(), 1500); } };
   addEventListener("focus", look);
   document.addEventListener("visibilitychange", look);
