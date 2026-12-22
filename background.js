@@ -67,7 +67,7 @@ function setBadge(tabId, state, count) {
 
 // ---------- finding the chat's existing file
 async function findMeta(doc, chatId) {
-  if (chatId) { const m = await DB.meta(chatId); if (m) return m; }
+  for (const id of [chatId, doc.sid]) { const m = id ? await DB.meta(id) : null; if (m) return m; }  // sid: an earlier save from the same page session
   const metas = await DB.metas(), sameId = m => !!doc.convId && m.convId === doc.convId;
   if (!doc.incognito) return metas.find(m => !m.incognito && sameId(m)) || null;
   const keys = doc.messages.map(S.keyOf), near = m => m.id === doc.lastChat || sameId(m);
@@ -104,7 +104,7 @@ async function saveChat({ doc, chatId, format, manual, fresh }) {
 
   const title = doc.title || (meta && meta.title) || "Claude chat";
   const out = { title, incognito: !!doc.incognito, startedAt: (meta && meta.started) || doc.startedAt, savedAt: now, messages, tags: (meta && meta.tags) || [] };
-  meta = { files: {}, ...(meta || { id: crypto.randomUUID(), base: await newBase({ ...doc, title }, s, fmt), started: doc.startedAt }),
+  meta = { files: {}, ...(meta || { id: doc.sid || crypto.randomUUID(), base: await newBase({ ...doc, title }, s, fmt), started: doc.startedAt }),
     convId: doc.convId || (meta && meta.convId) || null, title, incognito: !!doc.incognito, updated: now,
     remoteUpdated: doc.remoteUpdated || (meta && meta.remoteUpdated) || null, keys: messages.map(S.keyOf), count: messages.length };
   await DB.putMeta(meta);  // the inside copy is safe before the file is written

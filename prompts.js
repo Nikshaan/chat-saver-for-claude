@@ -117,7 +117,7 @@
     }
     show();
   }
-  document.addEventListener("pointerdown", e => { if (alive() && host && e.target !== host) close(); }, true);
+  document.addEventListener("pointerdown", e => { if (host && e.target !== host) close(); }, true);
   chrome.runtime.onMessage.addListener((m, _s, reply) => {
     if (m.type !== "prompts") return;
     openPicker().then(() => reply({ ok: true }), e => reply({ ok: false, error: String(e.message || e) }));

@@ -32,14 +32,14 @@
     const m = location.pathname.match(RE_ID);
     return m ? m[0].toLowerCase() : null;
   }
-  const newSession = (key, staleSig = "") => ({ key, conv: key && key !== "incognito" ? key : null, chatId: null, incognito: key === "incognito", acc: [],
+  const newSession = (key, staleSig = "") => ({ key, conv: key && key !== "incognito" ? key : null, chatId: null, sid: crypto.randomUUID(), incognito: key === "incognito", acc: [],
     lastSig: "", staleSig, settleAt: staleSig ? Date.now() + 2000 : 0, firstChange: 0, lastChange: 0, savedChange: 0, lastSaveAt: 0, startedAt: null,
     noApi: false, emptyPolls: 0, state: "none", lastSaved: "", where: "", name: "", format: "", note: "", noteShown: false, error: "", count: 0, paused: false, saving: null, again: false });
   let cur = newSession(null), org = null;
   const MEMO = "claude-chat-saver";  // this tab's chat; Chrome brings it back with a reopened tab
   let lastChat = null;
   try { lastChat = sessionStorage.getItem(MEMO); } catch { /* matching by content still works */ }
-  const remember = id => { try { if (id) sessionStorage.setItem(MEMO, id); else sessionStorage.removeItem(MEMO); } catch { /* same */ } };
+  const remember = id => { lastChat = id; try { sessionStorage.setItem(MEMO, id); } catch { /* matching by content still works */ } };
   const seenIds = [], usedIds = new Set();
   try {  // incognito addresses have no chat ID, but Claude's own requests do
     new PerformanceObserver(list => {
@@ -170,7 +170,7 @@
   function pageDoc(st) {
     if (!st.acc.length) return null;
     st.startedAt ||= new Date().toISOString();
-    return { convId: st.conv, incognito: st.incognito, title: S.plainTitle((st.acc.find(m => m.role === "user") || st.acc[0]).md), startedAt: st.startedAt, source: "page", lastChat: st.incognito ? lastChat : null, messages: st.acc };
+    return { convId: st.conv, incognito: st.incognito, title: S.plainTitle((st.acc.find(m => m.role === "user") || st.acc[0]).md), startedAt: st.startedAt, source: "page", sid: st.sid, lastChat: st.incognito ? lastChat : null, messages: st.acc };
   }
   async function fullDoc(st) {
     const page = pageDoc(st);
@@ -178,7 +178,7 @@
     try {
       const api = await fetchChat(st.conv);
       if (api.messages.length) {
-        if (S.sameTalk(api.messages, st.acc, true)) return { ...api, title: api.title || page.title, incognito: st.incognito, lastChat: page.lastChat };
+        if (S.sameTalk(api.messages, st.acc, true)) return { ...api, title: api.title || page.title, incognito: st.incognito, sid: page.sid, lastChat: page.lastChat };
         if (st.incognito) st.noApi = true;
       }
     } catch (e) { if (st.incognito && /\b40[34]\b/.test(String(e && e.message))) st.noApi = true; }
@@ -298,7 +298,13 @@
     poll();
     if (++ticks % 4 === 0 && !document.hidden) checkFile();
   }, 1500);
-  addEventListener("pagehide", () => { if (!alive()) return; poll(); if (ready(cur)) send({ type: "save", doc: pageDoc(cur), chatId: cur.chatId }).catch(() => {}); });
+  addEventListener("pagehide", () => {
+    if (!alive()) return;
+    poll();
+    if (!ready(cur)) return;
+    if (cur.incognito && !cur.chatId && !lastChat) remember(cur.sid);  // the page closes before the save can answer
+    send({ type: "save", doc: pageDoc(cur), chatId: cur.chatId }).catch(() => {});
+  });
   document.addEventListener("visibilitychange", () => { if (alive() && document.hidden && settings.autoMode === "leave") { poll(); flush(cur); } });
   document.addEventListener("pointerdown", e => {  // save before the incognito "x" closes the chat
     if (!alive() || !e.target.closest || !e.target.closest('[data-testid="chat-header"] button, [data-testid="chat-header"] a')) return;

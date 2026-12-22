@@ -21,8 +21,8 @@ const ops = {
     catch (e) { if (e.name === "NotFoundError") return { ok: true, exists: false }; throw e; }
   }
 };
-chrome.runtime.onMessage.addListener((m, _s, reply) => {
-  if (_s.tab || m.target !== "offscreen" || !ops[m.op]) return;
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (sender.tab || m.target !== "offscreen" || !ops[m.op]) return;
   ops[m.op](m).then(reply, e => reply({ ok: false, error: String((e && e.message) || e) }));
   return true;
 });
