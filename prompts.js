@@ -65,7 +65,7 @@
       input{width:100%;background:var(--field);border:1px solid var(--line);border-radius:4px;padding:8px 10px}
       button{background:var(--key);border:0;border-bottom:4px solid var(--edge);border-radius:5px;padding:8px 12px 6px;font-weight:600;cursor:pointer}button:active{border-bottom-width:1px;margin-top:3px}
       :focus-visible{outline:2px solid var(--ink);outline-offset:1px}
-      .list{overflow:auto;display:flex;flex-direction:column;gap:7px;padding:3px}.list button{text-align:left}
+      .list{overflow:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:7px;padding:3px 8px 3px 3px}.list button{text-align:left}
       small{display:block;color:var(--soft);font-size:14px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.foot{display:flex;gap:8px}.foot button{flex:1}label{display:block;margin-bottom:8px}
     </style><div class="p" role="dialog" aria-label="Prompts"></div>`;
     const p = root.querySelector(".p");
