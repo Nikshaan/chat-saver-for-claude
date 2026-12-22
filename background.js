@@ -4,14 +4,21 @@ const S = globalThis.CCS, DB = globalThis.CCSDB;
 const getSettings = () => chrome.storage.local.get(S.DEFAULTS);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     const page = ["page", "selection", "link", "image"];
     for (const [id, title, contexts] of [["saveSelection", "Save selection", ["selection"]], ["bookmark", "Bookmark this message", page], ["fork", "Continue from here in a new chat", page]])
       chrome.contextMenus.create({ id, title, contexts, documentUrlPatterns: ["https://claude.ai/*"] });
   });
-  for (const t of await chrome.tabs.query({ url: "https://claude.ai/*" })) S.tab(t.id, { type: "status" }).catch(() => {});  // attach to open chats
 });
+// Runs once each time the extension is loaded, reloaded or switched back on: session storage is empty then, but survives worker restarts.
+async function attachOpenTabs() {
+  const { attached } = await chrome.storage.session.get("attached");
+  if (attached) return;
+  await chrome.storage.session.set({ attached: true });
+  for (const t of await chrome.tabs.query({ url: "https://claude.ai/*" })) S.tab(t.id, { type: "status" }).catch(() => {});
+}
+attachOpenTabs().catch(() => {});
 chrome.contextMenus.onClicked.addListener((info, tab) => { if (tab) S.tab(tab.id, { type: info.menuItemId, here: true }).catch(() => {}); });
 chrome.commands.onCommand.addListener(async cmd => {
   const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -163,7 +170,10 @@ async function download(name, file, s, old) {
     for (let n = 0; ; n++) {
       const [d] = await chrome.downloads.search({ id });
       if (d && d.state === "complete") break;
-      if (!d || d.state === "interrupted" || n > 100) throw new Error(`Chrome couldn't save the file (${(d && d.error) || "no response"})`);
+      if (!d || d.state === "interrupted" || n > 100) {
+        const why = (d && d.error) || "no response";
+        throw new Error(why === "USER_CANCELED" ? "Chrome couldn't write to the Downloads folder." : `Chrome couldn't save the file (${why})`);
+      }
       await sleep(200);
     }
     if (old && old.dlId && old.dlId !== id) chrome.downloads.erase({ id: old.dlId }).catch(() => {});  // list entry only, not the file

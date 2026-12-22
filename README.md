@@ -10,7 +10,7 @@ Local Manifest V3 Chrome extension that auto-saves Claude chats (incognito chats
 4. Select this folder: `/home/nikshaan/claude_local_incognito_chat_exporter`.
 5. *(Optional)* If you use a Chrome Incognito window, click **Details** on **Claude Chat Saver** and enable **Allow in Incognito**.
    - Note: Claude's built-in *incognito chat* mode works inside regular Chrome windows too.
-6. Open a chat on https://claude.ai/ (reload any already-open tab if needed) and click the extension icon to view status or press **Save**, or **Export** to choose a format (**Markdown**, **PDF**, **Word**, **HTML**, **Text**, **JSON**). **PDF** opens a print view.
+6. Open a chat on https://claude.ai/ (open tabs reconnect by themselves; refreshing an incognito chat deletes it) and click the extension icon to view status or press **Save**, or **Export** to choose a format (**Markdown**, **PDF**, **Word**, **HTML**, **Text**, **JSON**). **PDF** opens a print view.
 
 ## Where files go
 
@@ -28,5 +28,5 @@ Local Manifest V3 Chrome extension that auto-saves Claude chats (incognito chats
 
 ## Troubleshooting
 
-- Reload the extension from `chrome://extensions` after making edits; existing `claude.ai` tabs should pick up the new script when reopened or reloaded.
+- Reload the extension from `chrome://extensions` after making edits; open `claude.ai` tabs reconnect by themselves. Do **not** refresh an incognito chat — refreshing an incognito chat deletes it.
 - Check extension errors on `chrome://extensions` (click **service worker** to inspect `background.js` logs) or DevTools on `claude.ai` for `content.js`.
