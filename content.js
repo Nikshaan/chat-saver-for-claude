@@ -177,7 +177,7 @@
     if (!page || !st.conv || st.noApi) return page;
     try {
       const api = await fetchChat(st.conv);
-      if (api.messages.length && S.related(page.messages.map(S.keyOf), api.messages.map(S.keyOf))) return { ...api, title: api.title || page.title, incognito: st.incognito, lastChat: page.lastChat };
+      if (api.messages.length && S.sameTalk(api.messages, st.acc, true)) return { ...api, title: api.title || page.title, incognito: st.incognito, lastChat: page.lastChat };
     } catch { if (st.incognito) st.noApi = true; }
     return page;
   }

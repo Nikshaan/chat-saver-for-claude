@@ -50,52 +50,70 @@ globalThis.CCS = (() => {
     return (m.role === "user" ? "u:" : "a:") + (t.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase().slice(0, 60) || m.md.slice(0, 20));
   }
   const like = (a, b) => a === b || (Math.min(a.length, b.length) >= 22 && (a.startsWith(b) || b.startsWith(a)));
-  const related = (a, b) => a.some(k => k.startsWith("u:") && b.some(x => like(k, x)));
-  function sameChat(saved, now) {
-    const core = saved.length >= 4 ? saved.slice(0, -1) : saved;  // the last reply may have been cut short
-    if (saved.length >= 2 && core.length <= now.length && core.every((k, i) => like(k, now[i]))) return true;
-    const part = now.length >= 4 ? now.slice(0, -1) : now;
-    if (part.length < 3) return false;
-    for (let i = 0; i + part.length <= saved.length; i++) if (part.every((k, j) => like(k, saved[i + j]))) return true;
-    return false;
-  }
   // Looser comparison for reopened chats: the same reply can carry extra labels on the page.
   const flat = m => m.md.replace(/^(_Attached:|>).*$/gm, "").replace(/^`{3,}.*$/gm, "").replace(/\]\([^)]*\)/g, "]").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+  // Same text if more than half of the shorter one, in 24-letter pieces, appears in the longer one.
   function alike(a, b) {
-    if (!a || !b) return false;
-    if (a === b) return true;
+    if (a === b) return !!a;
     const [s, l] = a.length < b.length ? [a, b] : [b, a];
     if (s.length < 12) return false;
-    return l.includes(s.slice(0, 60)) || (s.length >= 60 && l.includes(s.slice(-40))) || (s.length >= 100 && l.includes(s.slice(40, 100)));
+    const parts = s.match(/.{1,24}/gsu);
+    return parts.filter(p => l.includes(p)).length * 2 > parts.length;
   }
-  function sameTalk(saved, now, sameTab) {
-    const pick = (list, role) => list.filter(m => m.role === role).map(flat).filter(Boolean);
-    const su = pick(saved, "user"), nu = pick(now, "user");
-    const [few, many] = su.length <= nu.length ? [su, nu] : [nu, su];
+  // [prompt, reply] pairs, letters and digits only.
+  const talk = msgs => msgs.reduce((t, m) => {
+    if (m.role === "user") t.push([flat(m), ""]);
+    else if (t.length) t[t.length - 1][1] += flat(m);
+    return t;
+  }, []);
+  // The page's reply contains the saved one, give or take a short label.
+  const holds = (now, saved) => now.includes(saved) || (!!now && saved.includes(now) && saved.length - now.length < 25);
+  // near: the saved chat was last used in this tab, or has the same conversation id.
+  // Long matching replies prove it is the same chat. Without them, accept only if nothing saved could be lost.
+  function sameTalk(saved, now, near) {
+    const a = talk(saved), b = talk(now), [few, many] = a.length < b.length ? [a, b] : [b, a];
     if (!few.length) return false;
-    let run = false;
-    for (let i = 0; i + few.length <= many.length && !run; i++) run = few.every((t, k) => alike(t, many[i + k]));
-    if (!run) return false;
-    const replies = pick(saved, "assistant"), reply = pick(now, "assistant").some(t => replies.some(x => alike(t, x)));
-    return sameTab ? reply || few.length >= 2 : reply && (nu.length >= su.length || few.length >= 2);
-  }
-  // Lines up what is visible now with what was seen before, so nothing is lost or repeated.
-  function merge(acc, vis) {
-    if (!acc.length) return vis.slice();
-    if (!vis.length) return acc.slice();
-    const A = acc.map(keyOf), V = vis.map(keyOf);
-    let at = null, top = 0;
-    for (let d = 1 - V.length; d < A.length; d++) {
-      let score = 0;
-      for (let k = Math.max(0, -d); k < V.length && d + k < A.length; k++) if (like(A[d + k], V[k])) score++;
-      if (score > top) { top = score; at = d; }
+    for (let d = 0; d + few.length <= many.length; d++) {
+      const pairs = few.map((t, i) => (few === a ? [t, many[d + i]] : [many[d + i], t]));
+      if (!pairs.every(([s, n]) => s[0] === n[0] || alike(s[0], n[0]))) continue;
+      const good = pairs.filter(([s, n]) => alike(s[1], n[1]));
+      const bad = pairs.filter(([s, n]) => n[1] && !alike(s[1], n[1]) && !n[1].includes(s[1]));
+      const proof = good.some(([s, n]) => Math.min(s[1].length, n[1].length) >= 120);
+      if (proof ? good.length > bad.length && (few.length >= 2 || a.length <= b.length)
+        : near && !d && a.length <= b.length && pairs.every(([s, n]) => holds(n[1], s[1]))) return true;
     }
+    return false;
+  }
+  // Without a recovery copy only the first letters of each message are known, so trust only a near chat that is fully on the page.
+  const sameChat = (saved, now, near) => !!near && saved.length >= 2 && now.length >= saved.length &&
+    saved.every((k, i) => like(k, now[i]) || (i === saved.length - 1 && now[i].startsWith(k)));
+
+  // Where the visible messages start inside the saved ones, or null if nothing matches.
+  function align(A, V) {
+    const tail = Math.max(0, A.length - V.length), n = Math.min(A.length, V.length);
+    let same = 0;
+    while (same < n && like(A[same + tail], V[same])) same++;
+    if (same === n) return tail; // usual case, no full search needed
+    let at = null, best = 0, net = 0;
+    for (let d = 1 - V.length; d < A.length; d++) {
+      let run = 0, long = 0, sum = 0;
+      for (let i = Math.max(0, -d); i < V.length && i + d < A.length; i++) {
+        if (like(A[i + d], V[i])) { sum++; long = Math.max(long, ++run); } else { sum--; run = 0; }
+      }
+      // Longest run of matches wins, then fewer mismatches, then the later position.
+      if (long > best || (long && long === best && sum >= net)) { at = d; best = long; net = sum; }
+    }
+    return at;
+  }
+  // A shorter version of the same text is a cut-off view, so the longer one stays. Known limit: a prompt edited down to a shorter version also keeps its old text.
+  function merge(acc, vis) {
+    const at = align(acc.map(keyOf), vis.map(keyOf));
     if (at === null) return acc.concat(vis);
-    const mid = vis.map((m, k) => {
-      const old = acc[at + k];
-      return old && old.role === m.role && old.md.length >= m.md.length && (like(A[at + k], V[k]) || alike(flat(old), flat(m))) ? old : m;
+    const kept = vis.map((m, i) => {
+      const old = acc[i + at];
+      return old && old.role === m.role && old.md.length >= m.md.length && (old.md === m.md || alike(flat(old), flat(m))) ? old : m;
     });
-    return acc.slice(0, Math.max(0, at)).concat(mid, acc.slice(Math.max(0, at + vis.length)));
+    return [...acc.slice(0, Math.max(0, at)), ...kept, ...acc.slice(at + vis.length)];
   }
   function hash(str) {
     let a = 0xdeadbeef, b = 0x41c6ce57;
@@ -247,6 +265,6 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
     }
   }
 
-  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, related, sameChat, sameTalk, merge, hash, tokens,
+  return { DEFAULTS, FORMATS, when, plainTitle, fileBase, autoSummary, keyOf, like, sameChat, sameTalk, merge, hash, tokens,
     parseBlocks, inline, isLink, turns, metaLine, whoLine, DOC_CSS, blocksHtml, renderBody, toMarkdown, render, tab };
 })();

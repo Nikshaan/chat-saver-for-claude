@@ -66,15 +66,13 @@ function setBadge(tabId, state, count) {
 // ---------- finding the chat's existing file
 async function findMeta(doc, chatId) {
   if (chatId) { const m = await DB.meta(chatId); if (m) return m; }
-  const metas = await DB.metas(), keys = doc.messages.map(S.keyOf);
-  const byId = doc.convId && metas.find(m => m.convId === doc.convId && !!m.incognito === !!doc.incognito);
-  if (byId && (!doc.incognito || S.related(byId.keys, keys))) return byId;
-  if (!doc.incognito) return null;
-  // A reopened incognito tab: try the chat this tab was saving first, then the most recent ones.
-  const list = metas.filter(m => m.incognito).sort((a, b) => (b.id === doc.lastChat) - (a.id === doc.lastChat) || b.updated.localeCompare(a.updated)).slice(0, 200);
+  const metas = await DB.metas(), sameId = m => !!doc.convId && m.convId === doc.convId;
+  if (!doc.incognito) return metas.find(m => !m.incognito && sameId(m)) || null;
+  const keys = doc.messages.map(S.keyOf), near = m => m.id === doc.lastChat || sameId(m);
+  const list = metas.filter(m => m.incognito).sort((a, b) => near(b) - near(a) || b.updated.localeCompare(a.updated)).slice(0, 200);
   for (const m of list) {
     const body = await DB.body(m.id);
-    if (body ? S.sameTalk(body.messages, doc.messages, m.id === doc.lastChat) : S.sameChat(m.keys, keys)) return m;
+    if (body ? S.sameTalk(body.messages, doc.messages, near(m)) : S.sameChat(m.keys, keys, near(m))) return m;
   }
   return null;
 }
