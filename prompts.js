@@ -58,14 +58,15 @@
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>
       :host{color-scheme:light dark}
-      .p{--fg:#1c1c1a;--soft:#66645e;--line:#d3d0c8;--bg:#faf9f6;--key:#fff;position:fixed;left:50%;bottom:150px;transform:translateX(-50%);width:min(480px,92vw);max-height:60vh;display:flex;flex-direction:column;gap:8px;
-        z-index:2147483646;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);font:14px/1.45 system-ui,sans-serif;box-sizing:border-box}
-      @media (prefers-color-scheme:dark){.p{--fg:#ecebe6;--soft:#a5a299;--line:#4a4843;--bg:#23221f;--key:#33312d}}
-      input,button{font:inherit;color:inherit;background:var(--key);border:1px solid var(--line);border-radius:7px;padding:8px 10px;box-sizing:border-box}
-      input{width:100%}button{cursor:pointer;border-bottom-width:3px}button:active{border-bottom-width:1px;margin-top:2px}
-      :focus-visible{outline:2px solid #2f7d55;outline-offset:1px}
-      .list{overflow:auto;display:flex;flex-direction:column;gap:6px;padding:2px}.list button{text-align:left}
-      small{display:block;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.foot{display:flex;gap:8px}.foot button{flex:1}label{display:block;margin-bottom:8px}
+      .p{--bg:#d9dcd8;--ink:#22272a;--soft:#495155;--line:#b5bbb5;--key:#f5f6f3;--edge:#9aa19c;--field:#f5f6f3;position:fixed;left:50%;bottom:150px;transform:translateX(-50%);width:min(480px,92vw);max-height:60vh;display:flex;flex-direction:column;gap:10px;
+        z-index:2147483646;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.3);font:15px/1.4 system-ui,sans-serif;box-sizing:border-box}
+      @media (prefers-color-scheme:dark){.p{--bg:#2a2f33;--ink:#f1f3f2;--soft:#b2bbbf;--line:#434a50;--key:#3c4349;--edge:#17191b;--field:#0d1011}}
+      input,button{font:inherit;color:inherit;box-sizing:border-box}
+      input{width:100%;background:var(--field);border:1px solid var(--line);border-radius:4px;padding:8px 10px}
+      button{background:var(--key);border:0;border-bottom:4px solid var(--edge);border-radius:5px;padding:8px 12px 6px;font-weight:600;cursor:pointer}button:active{border-bottom-width:1px;margin-top:3px}
+      :focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+      .list{overflow:auto;display:flex;flex-direction:column;gap:7px;padding:3px}.list button{text-align:left}
+      small{display:block;color:var(--soft);font-size:14px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.foot{display:flex;gap:8px}.foot button{flex:1}label{display:block;margin-bottom:8px}
     </style><div class="p" role="dialog" aria-label="Prompts"></div>`;
     const p = root.querySelector(".p");
     for (const ev of ["keydown", "keyup", "keypress"]) host.addEventListener(ev, e => {

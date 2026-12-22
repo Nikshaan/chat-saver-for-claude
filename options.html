@@ -1,32 +1,41 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Claude Chat Saver settings</title><link rel="icon" href="icons/32.png"><link rel="stylesheet" href="ui.css"></head>
+<html lang="en"><head><meta charset="utf-8"><title>Settings</title><link rel="icon" href="icons/32.png"><link rel="stylesheet" href="ui.css"></head>
 <body><main class="page">
-  <h1>Settings</h1>
-  <h2>Auto-save</h2>
-  <div class="row"><label for="autoSave">Save chats automatically</label><input type="checkbox" class="sw" id="autoSave"></div>
-  <div class="row"><label for="autoScope">Which chats</label><select id="autoScope"><option value="incognito">Incognito only</option><option value="all">All chats I open</option></select></div>
-  <div class="row"><label for="autoMode">When to save<small>Closing a chat always triggers a final save.</small></label>
-    <select id="autoMode"><option value="reply">After each reply</option><option value="interval">At a set interval</option><option value="leave">Only when I leave the chat</option></select></div>
-  <div class="row" id="everyRow"><label for="every">Save every</label><input type="number" id="every" class="num" min="1" step="1"><select id="unit" aria-label="Unit"><option value="1">seconds</option><option value="60">minutes</option></select></div>
-  <div class="row"><label for="autoFormat">Save as</label><select id="autoFormat"></select></div>
-  <div class="row"><label for="minMessages">Skip chats shorter than<small>Number of messages, counting yours and Claude's.</small></label><input type="number" id="minMessages" class="num" min="1" max="50"></div>
+  <nav class="nav"><a class="key" href="library.html#saved">Library</a><a class="key" href="library.html#prompts">Prompts</a><a class="key" href="options.html" aria-current="page">Settings</a></nav>
+  <h1 class="sr">Settings</h1>
 
-  <h2>Where files go</h2>
-  <div class="row"><input type="radio" name="place" id="inDownloads"><label for="inDownloads">A folder inside Downloads</label><input type="text" id="subfolder" aria-label="Folder inside Downloads"></div>
-  <div class="row"><input type="radio" name="place" id="inFolder"><label for="inFolder">My own folder<small id="folderInfo">Not chosen yet</small></label><button class="key" id="allow" hidden>Allow again</button><button class="key" id="choose">Choose…</button></div>
-  <p class="small soft">Chrome won't accept Documents, Desktop or Downloads themselves, so pick a folder inside them. If Chrome asks, choose “Allow on every visit” so it's remembered after a restart.</p>
+  <h2>Saving</h2>
+  <div class="row"><label class="t" for="autoSave">Auto-save</label><input type="checkbox" class="sw" id="autoSave"></div>
+  <div class="row"><span class="t" id="l1">Which chats</span><div class="seg" id="autoScope" role="radiogroup" aria-labelledby="l1"><label><input type="radio" name="autoScope" value="incognito"><span>Incognito</span></label><label><input type="radio" name="autoScope" value="all"><span>All chats</span></label></div></div>
+  <div class="row"><span class="t" id="l2">When<small>Closing a chat always triggers a final save.</small></span><div class="seg" id="autoMode" role="radiogroup" aria-labelledby="l2"><label><input type="radio" name="autoMode" value="reply"><span>After a reply</span></label><label><input type="radio" name="autoMode" value="interval"><span>On a timer</span></label><label><input type="radio" name="autoMode" value="leave"><span>On leaving</span></label></div></div>
+  <div class="row" id="everyRow"><label class="t" for="every">Save every</label><input type="number" id="every" class="num" min="1" step="1"><select id="unit" aria-label="Unit"><option value="1">seconds</option><option value="60">minutes</option></select></div>
 
-  <h2>File contents</h2>
-  <div class="row"><label for="nameTemplate">File name<small>Use {date}, {time} and {title}. Example: <span id="example"></span></small></label><input type="text" id="nameTemplate"></div>
-  <div class="row"><label for="frontMatter">Add title, date and tags to the top of Markdown files</label><input type="checkbox" class="sw" id="frontMatter"></div>
-  <div class="row"><label for="timestamps">Show message times when available</label><input type="checkbox" class="sw" id="timestamps"></div>
-  <div class="row"><label for="includeThinking">Include Claude's thinking when available</label><input type="checkbox" class="sw" id="includeThinking"></div>
+  <h2>Files</h2>
+  <div class="row"><span class="t" id="l3">Format</span><div class="seg" id="autoFormat" role="radiogroup" aria-labelledby="l3"></div></div>
+  <div class="row"><span class="t" id="l4">Folder<small>Your own folder can't be Documents, Desktop or Downloads itself. Pick one inside them.</small></span><div class="seg" id="place" role="radiogroup" aria-labelledby="l4"><label><input type="radio" name="place" value="downloads"><span>In Downloads</span></label><label><input type="radio" name="place" value="folder"><span>My own</span></label></div></div>
+  <div class="row" id="inDownloads"><label class="t" for="subfolder">Folder inside Downloads</label><input type="text" id="subfolder" class="field"></div>
+  <div class="row" id="inFolder"><span class="t"><span id="folderInfo"></span><small>If Chrome asks, choose “Allow on every visit” so it's remembered after a restart.</small></span><button class="key s" id="allow" hidden>Allow again</button><button class="key s" id="choose">Change</button></div>
 
-  <h2>On the page</h2>
-  <div class="row"><label for="showDot">Show the status dot<small>Drag it anywhere. Click it to save.</small></label><button class="key" id="resetDot">Reset position</button><input type="checkbox" class="sw" id="showDot"></div>
-  <div class="row"><label for="showUsage">Show Claude usage in the popup</label><input type="checkbox" class="sw" id="showUsage"></div>
-  <div class="row"><div>Keyboard shortcuts<small>Ctrl+Shift+S to save, Alt+P for prompts (unless you changed them)</small></div><button class="key" id="keys">Change</button></div>
-
-  <h2>Recovery copies</h2>
-  <div class="row"><label for="keepCopies">Keep a copy of saved chats inside the extension<small>Lets you search, re-export and restore them. Stored only on this computer.</small></label><input type="checkbox" class="sw" id="keepCopies"></div>
+  <div class="more">
+    <details><summary>File details<small>name, dates, thinking</small></summary>
+      <div class="row"><label class="t" for="nameTemplate">File name<small>Use {date}, {time} and {title}. Example: <span id="example"></span></small></label><input type="text" id="nameTemplate" class="field"></div>
+      <div class="row"><label class="t" for="frontMatter">Title, date and tags at the top of Markdown files</label><input type="checkbox" class="sw" id="frontMatter"></div>
+      <div class="row"><label class="t" for="timestamps">Message times, when available</label><input type="checkbox" class="sw" id="timestamps"></div>
+      <div class="row"><label class="t" for="includeThinking">Claude's thinking, when available</label><input type="checkbox" class="sw" id="includeThinking"></div>
+      <div class="row"><label class="t" for="minMessages">Skip chats shorter than<small>Number of messages, counting yours and Claude's.</small></label><input type="number" id="minMessages" class="num" min="1" max="50"></div>
+    </details>
+    <details><summary>Display<small>dot, usage meters</small></summary>
+      <div class="row"><label class="t" for="showDot">Status dot on Claude's page<small>Click it to save. Drag it to move.</small></label><button class="key s" id="resetDot">Reset position</button><input type="checkbox" class="sw" id="showDot"></div>
+      <div class="row"><label class="t" for="showUsage">Usage meters in the popup</label><input type="checkbox" class="sw" id="showUsage"></div>
+    </details>
+    <details><summary>Shortcuts and right-click<small>save, prompts, bookmarks</small></summary>
+      <div class="row"><span class="t">Save the current chat</span><kbd id="key-save-chat"></kbd></div>
+      <div class="row"><span class="t">Open your prompts</span><kbd id="key-prompts"></kbd></div>
+      <div class="row"><span class="t">Change these in Chrome</span><button class="key s" id="keys">Change shortcuts</button></div>
+      <div class="row"><span class="t">Right-click on Claude's page<small>Save selected text, bookmark a message, or continue from a message in a new chat.</small></span></div>
+    </details>
+    <details><summary>Recovery copies<small>search and restore</small></summary>
+      <div class="row"><label class="t" for="keepCopies">Keep a copy of saved chats inside the extension<small>Needed for search, the reader and exporting again. Stays on this computer.</small></label><input type="checkbox" class="sw" id="keepCopies"></div>
+    </details>
+  </div>
 </main><script src="shared.js"></script><script src="db.js"></script><script src="options.js"></script></body></html>

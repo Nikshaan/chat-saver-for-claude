@@ -161,7 +161,7 @@
   }
   async function usage() {
     const j = await getJson(`${await orgPath()}/usage`), out = [];
-    for (const [key, label] of [["five_hour", "Session"], ["seven_day", "Week"]])
+    for (const [key, label] of [["five_hour", "5-hour usage"], ["seven_day", "7-day usage"]])
       if (j[key] && typeof j[key].utilization === "number") out.push({ label, pct: Math.round(j[key].utilization), resets: j[key].resets_at });
     return out;
   }
@@ -324,10 +324,11 @@
     root.innerHTML = `<style>
       .box{position:fixed;width:${SIZE}px;height:${SIZE}px;z-index:2147483647;display:grid;place-items:center;cursor:pointer;touch-action:none;user-select:none}
       .box.drag{cursor:grabbing}
-      .dot{width:12px;height:12px;border-radius:50%;background:#8d8d8d;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);transition:transform .1s}
-      .box:hover .dot{transform:scale(1.25)}.box:active .dot{transform:scale(.9)}
-      .dot[data-s=saved]{background:#2f9e63}.dot[data-s=unsaved],.dot[data-s=missing]{background:#d49a2a}.dot[data-s=error]{background:#c43d30}
-      .toast{position:absolute;white-space:nowrap;font:14px system-ui,sans-serif;background:#222;color:#fff;padding:7px 11px;border-radius:6px;opacity:0;transition:opacity .15s;pointer-events:none}
+      .dot{width:24px;height:24px;box-sizing:border-box;border-radius:50%;background:#15181a;border:1px solid #6b7479;display:grid;place-items:center;transition:transform .1s}
+      .dot::after{content:"";width:9px;height:9px;border-radius:50%;background:#a9b1b4}
+      .box:hover .dot{transform:scale(1.12)}.box:active .dot{transform:scale(.92)}
+      .dot[data-s=saved]::after{background:#8fe3ab}.dot[data-s=unsaved]::after{background:#ffbd66}.dot[data-s=missing]::after,.dot[data-s=error]::after{background:#ff9a8a}
+      .toast{position:absolute;width:max-content;max-width:min(340px,80vw);font:15px/1.4 system-ui,sans-serif;background:#0d1011;color:#f1f3f2;border:1px solid #6b7479;padding:8px 12px;border-radius:4px;opacity:0;transition:opacity .15s;pointer-events:none}
       .toast.on{opacity:1}</style><div class="box"><div class="dot"></div><div class="toast"></div></div>`;
     box = root.querySelector(".box"); dot = root.querySelector(".dot"); toastEl = root.querySelector(".toast");
     let start = null;

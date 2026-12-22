@@ -1,28 +1,34 @@
 const S = globalThis.CCS, DB = globalThis.CCSDB, $ = id => document.getElementById(id);
 const put = o => chrome.storage.local.set(o);
-for (const [k, v] of Object.entries(S.FORMATS)) if (k !== "pdf") $("autoFormat").add(new Option(v, k));
+const SWITCHES = ["autoSave", "frontMatter", "timestamps", "includeThinking", "showDot", "showUsage"], CHOICES = ["autoScope", "autoMode", "autoFormat"], TEXTS = ["subfolder", "nameTemplate"];
+const pick = (name, value) => { for (const r of document.getElementsByName(name)) r.checked = r.value === value; };
+for (const [k, v] of Object.entries(S.FORMATS)) {
+  if (k === "pdf") continue;  // needs a print window, so it can't run by itself
+  const label = document.createElement("label");
+  label.append(Object.assign(document.createElement("input"), { type: "radio", name: "autoFormat", value: k }), Object.assign(document.createElement("span"), { textContent: v }));
+  $("autoFormat").append(label);
+}
 
 async function draw() {
   const s = await chrome.storage.local.get(S.DEFAULTS);
-  for (const k of ["autoSave", "frontMatter", "timestamps", "includeThinking", "showDot", "showUsage", "keepCopies"]) $(k).checked = s[k];
-  for (const k of ["autoScope", "autoMode", "autoFormat", "minMessages", "subfolder", "nameTemplate"]) $(k).value = s[k];
+  for (const k of [...SWITCHES, "keepCopies"]) $(k).checked = s[k];
+  for (const k of CHOICES) pick(k, s[k]);
+  for (const k of [...TEXTS, "minMessages"]) $(k).value = s[k];
   const unit = s.autoEvery % 60 ? 1 : 60;
   $("unit").value = unit;
   $("every").value = s.autoEvery / unit;
   $("everyRow").hidden = s.autoMode !== "interval";
-  $("example").textContent = S.fileBase("How to fix my bike chain", new Date(), s) + ".md";
-  $("inDownloads").checked = !s.useFolder;
-  $("inFolder").checked = s.useFolder;
-  $("subfolder").disabled = s.useFolder;
-  $("subfolder").closest(".row").classList.toggle("off", s.useFolder);
+  $("example").textContent = `${S.fileBase("How to fix my bike chain", new Date(), s)}.${s.autoFormat}`;
+  pick("place", s.useFolder ? "folder" : "downloads");
+  $("inDownloads").hidden = s.useFolder;
+  $("inFolder").hidden = !s.useFolder;
   const h = await DB.folder(), ok = h && (await h.queryPermission({ mode: "readwrite" })) === "granted";
-  $("folderInfo").textContent = !h ? "Not chosen yet" : ok || !s.useFolder ? h.name : `${h.name} (Chrome needs your OK again)`;
-  $("allow").hidden = !h || ok || !s.useFolder;
-  $("choose").textContent = h ? "Change…" : "Choose…";
+  $("folderInfo").textContent = !h ? "No folder chosen yet" : ok ? h.name : `${h.name} (Chrome needs your OK again)`;
+  $("allow").hidden = !h || ok;
 }
-for (const k of ["autoSave", "frontMatter", "timestamps", "includeThinking", "showDot", "showUsage"]) $(k).onchange = () => put({ [k]: $(k).checked });
-for (const k of ["autoScope", "autoMode", "autoFormat"]) $(k).onchange = () => put({ [k]: $(k).value }).then(draw);
-for (const k of ["subfolder", "nameTemplate"]) $(k).onchange = () => put({ [k]: $(k).value.trim() || S.DEFAULTS[k] }).then(draw);
+for (const k of SWITCHES) $(k).onchange = () => put({ [k]: $(k).checked });
+for (const k of CHOICES) $(k).onchange = e => put({ [k]: e.target.value }).then(draw);
+for (const k of TEXTS) $(k).onchange = () => put({ [k]: $(k).value.trim() || S.DEFAULTS[k] }).then(draw);
 $("minMessages").onchange = () => put({ minMessages: Math.min(50, Math.max(1, Math.round(+$("minMessages").value) || 2)) }).then(draw);
 const saveEvery = () => put({ autoEvery: Math.max(10, Math.round((+$("every").value || 5) * +$("unit").value)) }).then(draw);
 $("every").onchange = saveEvery;
@@ -34,6 +40,8 @@ $("keepCopies").onchange = async () => {
   }
   put({ keepCopies: $("keepCopies").checked });
 };
+
+// ---------- folder
 async function choose() {
   try {
     if (!window.showDirectoryPicker) throw new Error("This browser doesn't let extensions pick a folder.");
@@ -43,9 +51,16 @@ async function choose() {
   draw();
 }
 $("choose").onclick = choose;
-$("inFolder").onchange = async () => { if (await DB.folder()) { await put({ useFolder: true }); draw(); } else choose(); };
-$("inDownloads").onchange = () => put({ useFolder: false }).then(draw);
+$("place").onchange = async e => {
+  const own = e.target.value === "folder";
+  if (own && !(await DB.folder())) { choose(); return; }
+  await put({ useFolder: own });
+  draw();
+};
 $("allow").onclick = async () => { const h = await DB.folder(); await h.requestPermission({ mode: "readwrite" }); draw(); };
+
+// ---------- the dot and shortcuts
 $("resetDot").onclick = () => put({ dotPos: null });
 $("keys").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+chrome.commands.getAll().then(all => { for (const c of all) { const k = $("key-" + c.name); if (k) k.textContent = c.shortcut || "Not set"; } });
 draw();

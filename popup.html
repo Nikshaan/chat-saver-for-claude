@@ -1,20 +1,25 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><link rel="stylesheet" href="ui.css"></head>
+<html lang="en"><head><meta charset="utf-8"><title>Claude Chat Saver</title><link rel="stylesheet" href="ui.css"></head>
 <body class="popup">
-  <div class="top"><img src="icons/32.png" width="22" height="22" alt=""><b>Claude Chat Saver</b><a href="#" id="settings" class="small">Settings</a></div>
-  <div class="state"><span id="lamp" class="lamp"></span><div><div id="head" class="big">Checking…</div><div id="sub" class="small soft"></div></div></div>
-  <div class="part">
-    <label class="line"><span><b id="autoName">Auto-save</b><br><span id="autoInfo" class="small soft"></span></span><input type="checkbox" class="sw" id="autoSave"></label>
-    <button id="pause" class="key wide" style="margin-top:10px" hidden></button>
+  <section class="screen" id="screen" data-s="none">
+    <div class="top"><span class="lamp"></span><h1 id="head">Checking…</h1>
+      <svg width="62" height="28" viewBox="0 0 62 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2l34 6"/><g class="reel"><circle cx="14" cy="14" r="12"/><path d="M14 9v10M9.7 11.5l8.6 5M18.3 11.5l-8.6 5"/></g><g class="reel"><circle cx="48" cy="14" r="6"/><path d="M48 10v8"/></g></svg></div>
+    <p id="sub"></p>
+    <p id="file"></p>
+    <div class="links" id="links" hidden><button id="open">Open file</button><button id="show">Show in folder</button></div>
+    <p id="msg" role="status"></p>
+  </section>
+  <div id="chat">
+    <div class="keys">
+      <button class="key main" id="save"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Save</button>
+      <button class="key" id="export" aria-expanded="false" aria-controls="formats"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 11V7l-4-4H6v18h5M14 3v4h4M14 18h7M18 15l3 3-3 3"/></svg>Export</button>
+      <button class="key" id="copy" title="Copy this chat as Markdown"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>Copy</button>
+      <button class="key" id="fork" title="Continue this chat in a new one"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5v6a4 4 0 0 0 4 4h11M15 11l4 4-4 4"/></svg>Continue</button>
+    </div>
+    <div class="thirds" id="formats" hidden></div>
   </div>
-  <div class="part" id="saveBox">
-    <b>Save this chat as</b>
-    <div class="grid" id="formats"></div>
-    <button id="copy" class="key wide">Copy as Markdown</button>
-    <div class="duo"><button id="prompts" class="key">Prompts</button><button id="fork" class="key">Continue in new chat</button></div>
-    <p id="msg" class="msg small" role="status" hidden></p>
-  </div>
-  <div class="part" id="usage" hidden></div>
-  <div class="foot small"><a href="#" id="library">Library</a><a href="#" id="open" hidden>Open file</a><a href="#" id="show" hidden>Show in folder</a></div>
+  <div class="band"><label class="t" for="autoSave" style="flex-basis:0"><span id="autoName">Auto-save</span><small id="autoInfo"></small></label><button class="key s" id="pause" hidden></button><input type="checkbox" class="sw" id="autoSave"></div>
+  <div class="band usage" id="usage" hidden></div>
+  <nav class="thirds"><button class="key" id="library">Library</button><button class="key" id="prompts">Prompts</button><button class="key" id="settings">Settings</button></nav>
   <script src="shared.js"></script><script src="db.js"></script><script src="popup.js"></script>
 </body></html>
