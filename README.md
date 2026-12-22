@@ -1,6 +1,6 @@
 # Claude Chat Saver
 
-Local Manifest V3 Chrome extension that saves Claude chats (incognito chats by default) as Markdown files in `Downloads/Claude chats/`.
+Local Manifest V3 Chrome extension that auto-saves Claude chats (incognito chats by default) to your computer, one file per chat, and exports to Markdown, PDF, Word, HTML, Text and JSON.
 
 ## Load locally in Chrome
 
@@ -10,18 +10,21 @@ Local Manifest V3 Chrome extension that saves Claude chats (incognito chats by d
 4. Select this folder: `/home/nikshaan/claude_local_incognito_chat_exporter`.
 5. *(Optional)* If you use a Chrome Incognito window, click **Details** on **Claude Chat Saver** and enable **Allow in Incognito**.
    - Note: Claude's built-in *incognito chat* mode works inside regular Chrome windows too.
-6. Open a chat on https://claude.ai/ (reload any already-open tab if needed) and click the extension icon to view status or click **Save now**.
+6. Open a chat on https://claude.ai/ (reload any already-open tab if needed) and click the extension icon to view status or choose a format button (**Markdown**, **PDF**, **Word**, **HTML**, **Text**, **JSON**). **PDF** opens a print view.
 
 ## Where files go
 
-- Saved files are written to `Downloads/Claude chats/<YYYY-MM-DD HH-MM> <title>.md`.
-- The extension uses quiet downloads (`downloads.ui`) and removes the download-list entry after completion while keeping the file on disk.
+- By default, saved files are written to `Downloads/Claude chats/<YYYY-MM-DD HH-MM> <title>.<ext>` (configurable folder and name template in Settings).
+- You can also choose your own folder in Settings; if it isn't writable, files fall back to Downloads and the extension tells you.
+- The extension hides the download button during saves until you download something yourself, and removes old download-list entries when replacing a file while keeping the file on disk.
 
-## Settings (via toolbar popup)
+## Settings (via Options page)
 
-- **Save automatically** (default: on): Saves after streaming stops (4s idle) or every 30s during long responses, and when closing/leaving a chat.
-- **Only incognito chats (auto-save)** (default: on): Restricts auto-save to Claude incognito chats. Manual **Save now** works on any Claude chat.
-- **Include Claude's thinking (when available)** (default: off): Includes thinking blocks when using Claude's conversation API data.
+- **Save chats automatically** (default: on): Saves after each reply (4 s idle once streaming stops), or at a set interval (default 5 minutes), or only when you leave the chat. Closing a chat always triggers a save.
+- **Which chats** (default: Incognito only): Restricts auto-save to Claude incognito chats or all chats. Manual export works on any Claude chat.
+- **Save as** (default: Markdown): Format used for auto-save (`md`, `docx`, `html`, `txt`, `json`).
+- **Skip chats shorter than** (default: 2 messages), **front matter**, **timestamps**, **thinking blocks**, **status dot**, **usage meter**, and **recovery copies** (kept locally in IndexedDB so you can search, bookmark, re-export and restore chats from **Library**).
+- Shortcuts: `Ctrl+Shift+S` to save the current chat, `Alt+P` to open your prompts (changeable at `chrome://extensions/shortcuts`).
 
 ## Troubleshooting
 

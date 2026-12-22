@@ -22,7 +22,7 @@ const ops = {
   }
 };
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
-  if (m.target !== "offscreen" || !ops[m.op]) return;
+  if (_s.tab || m.target !== "offscreen" || !ops[m.op]) return;
   ops[m.op](m).then(reply, e => reply({ ok: false, error: String((e && e.message) || e) }));
   return true;
 });

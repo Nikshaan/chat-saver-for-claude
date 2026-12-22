@@ -30,7 +30,7 @@ globalThis.CCS = (() => {
     .replace(/^[. ]+|[. ]+$/g, "") || "chat";
   function plainTitle(md) {
     const line = (md || "").split("\n").filter(l => !l.startsWith("_Attached:"))
-      .map(l => l.replace(/[#*_`>\[\]()!|~]/g, " ").replace(/\s+/g, " ").trim()).find(Boolean);
+      .map(l => l.replace(/[#*_`>[\]()!|~]/g, " ").replace(/\s+/g, " ").trim()).find(Boolean);
     return line ? line.slice(0, 80) : "Claude chat";
   }
   function fileBase(title, started, s) {
@@ -238,7 +238,7 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
   function toMarkdown(doc, s) {
     let out = "";
     if (s.frontMatter) out += `---\ntitle: ${JSON.stringify(doc.title)}\ndate: ${doc.startedAt}\nsaved: ${doc.savedAt}\nincognito: ${!!doc.incognito}\nmessages: ${doc.messages.length}\ntags: [${["claude", ...(doc.tags || [])].map(t => JSON.stringify(t)).join(", ")}]\n---\n\n`;
-    out += `# ${doc.title}\n\n_${metaLine(doc)}_\n`;
+    out += `# ${String(doc.title).replace(/[\r\n]+/g, " ")}\n\n_${metaLine(doc)}_\n`;
     for (const t of turns(doc)) out += `\n## ${whoLine(t, s, " · ")}\n\n${t.parts.join("\n\n")}\n`;
     return out;
   }
@@ -252,7 +252,9 @@ blockquote{margin:0;padding-left:1rem;border-left:3px solid #ddd;color:#555}a{co
   }
   function render(fmt, doc, s) {
     if (fmt === "docx") return { mime: MIME.docx, base64: toBase64(globalThis.CCS.toDocx(doc, s)) };
-    return { mime: MIME[fmt], text: { md: toMarkdown, html: toHTML, txt: toText, json: toJSON }[fmt](doc, s) };
+    const writers = { md: toMarkdown, html: toHTML, txt: toText, json: toJSON };
+    if (!Object.hasOwn(writers, fmt)) throw new Error(`Unknown format: ${fmt}`);
+    return { mime: MIME[fmt], text: writers[fmt](doc, s) };
   }
 
   // Talks to a claude.ai tab; attaches the saver first if the tab doesn't have it yet.

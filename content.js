@@ -389,7 +389,7 @@
     if (host) host.style.display = show ? "" : "none";
     if (dot) {
       dot.dataset.s = s;
-      box.title = { saved: `Saved at ${st.lastSaved}`, unsaved: st.paused ? "Auto-save paused for this chat" : "Changes not saved yet", missing: "The file was deleted from disk", error: st.error }[s] + ". Click to save, drag to move.";
+      box.title = ({ saved: `Saved at ${st.lastSaved}`, unsaved: st.paused ? "Auto-save paused for this chat" : "Changes not saved yet", missing: "The file was deleted from disk", error: st.error }[s] || "Not saved yet") + ". Click to save, drag to move.";
     }
     send({ type: "badge", state: s, count: st.count }).catch(() => {});
   }

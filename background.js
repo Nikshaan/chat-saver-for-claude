@@ -35,7 +35,9 @@ const handlers = {
   edit: m => inLine(async () => {
     const meta = await DB.meta(m.id);
     if (!meta) return { ok: false };
-    await DB.putMeta({ ...meta, ...m.patch });
+    const patch = {};
+    for (const k of ["star", "folder", "tags"]) if (m.patch && Object.hasOwn(m.patch, k)) patch[k] = m.patch[k];
+    await DB.putMeta({ ...meta, ...patch });
     return { ok: true };
   }),
   fork: async m => {
@@ -78,10 +80,6 @@ async function findMeta(doc, chatId) {
 }
 async function newBase(doc, s, fmt) {
   const taken = new Set((await DB.metas()).map(m => m.base.toLowerCase()));
-  if (doc.convId) {  // files made by version 2.1
-    const k = "chat:" + doc.convId, old = (await chrome.storage.local.get(k))[k];
-    if (old && old.base && !taken.has(old.base.toLowerCase())) return old.base;
-  }
   const want = S.fileBase(doc.title, doc.startedAt, s);
   for (let n = 1; ; n++) {
     const base = n === 1 ? want : `${want} ${n}`;
